@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../domain/drama.dart';
+import '../services/api_packages.dart';
 import '../services/app_logs.dart';
 import '../services/app_storage.dart';
 import 'catalog_session.dart';
@@ -48,6 +49,7 @@ class TvResolver {
   _PlaybackIdentity? _identity;
   bool _identityFromDisk = false;
   Future<V5PlaybackSigner>? _signer;
+  String? _signerKey;
 
   void close() {
     if (_ownsClient) _http.close();
@@ -358,7 +360,10 @@ class TvResolver {
   Future<V5PlaybackSigner> _playbackSigner() {
     final override = _signerOverride;
     if (override != null) return Future.value(override);
-    return _signer ??= _loadSigner();
+    final key = ApiPackages.shared.resolverLabel;
+    if (_signer != null && _signerKey == key) return _signer!;
+    _signerKey = key;
+    return _signer = _loadSigner();
   }
 
   Future<V5PlaybackSigner> _loadSigner() async {

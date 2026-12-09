@@ -84,6 +84,7 @@ void main() {
       fail('empty catalog should fail');
     } on StateError catch (error) {
       expect(error.message, contains('目录路径=v5预加载'));
+      expect(error.message, contains('签名常量=内置 1.0.0'));
       expect(error.message, contains('HTTP 200'));
       expect(error.message, contains('正文0字节'));
       expect(error.message, isNot(contains('device_id')));

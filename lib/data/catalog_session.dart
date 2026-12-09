@@ -62,6 +62,7 @@ class CatalogSession {
       throw const FormatException('剧集 ID 无效');
     }
     trace.add('目录路径=v5预加载；一次性身份；不读取旧版 visitor 文件');
+    trace.add('签名常量=${signer.source}');
     final body = utf8.encode(
       jsonEncode({
         'dr_scene': 'preload',

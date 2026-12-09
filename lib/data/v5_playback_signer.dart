@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'api_package.dart';
+
 /// Pure Dart playback v5 signer shared by Android and desktop.
 ///
 /// Port of the GPL-3.0-only modules in `assets/protocol/v5/`
@@ -15,11 +17,15 @@ class V5PlaybackSigner {
     Random? random,
     int? started,
     String? nonce,
+    this.source = '内置 ${ResolverMaterial.bundledVersion}',
   }) : _random = random ?? Random.secure(),
        started = started ?? DateTime.now().millisecondsSinceEpoch,
        nonce = nonce ?? _urlNonce(random ?? Random.secure());
 
   final V5Constants constants;
+
+  /// `内置 1.0.0` or `远程 x.y.z`. Diagnostics only; not part of the signature.
+  final String source;
   final Random _random;
   final int started;
   final String nonce;

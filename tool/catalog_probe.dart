@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:hongguo_studio/data/api_package.dart';
 import 'package:hongguo_studio/data/catalog_session.dart';
+import 'package:hongguo_studio/data/resolver_feed.dart';
 import 'package:hongguo_studio/data/v5_playback_signer.dart';
 import 'package:http/http.dart' as http;
 
@@ -19,13 +21,20 @@ Future<void> main(List<String> args) async {
     stderr.writeln('找不到播放签名常量。请在仓库根目录运行。');
     exit(2);
   }
-  final json = jsonDecode(await constantsFile.readAsString());
-  if (json is! Map) {
+  final bundled = jsonDecode(await constantsFile.readAsString());
+  if (bundled is! Map) {
     stderr.writeln('播放签名常量无效。');
     exit(2);
   }
-  final signer = V5PlaybackSigner(V5Constants.fromJson(json));
+  final bundledVersion = (await File(
+    'assets/protocol/v5/resolver-version.txt',
+  ).readAsString()).trim();
   final client = http.Client();
+  final selected = await _selectConstants(client, bundled, bundledVersion);
+  final signer = V5PlaybackSigner(
+    V5Constants.fromJson(selected.json),
+    source: selected.source,
+  );
   var failed = false;
   stdout.writeln(
     '旧访客文件=${_legacyVisitorPresent() ? '存在，本次探测不使用' : '未在常见目录发现'}',
@@ -77,6 +86,41 @@ Future<void> main(List<String> args) async {
     client.close();
   }
   exit(failed ? 1 : 0);
+}
+
+Future<({Map<dynamic, dynamic> json, String source})> _selectConstants(
+  http.Client client,
+  Map<dynamic, dynamic> bundled,
+  String bundledVersion,
+) async {
+  final fallback = '内置 $bundledVersion';
+  try {
+    final remote = await scanResolverFeeds(client, [
+      ...feedUrls(),
+      resolverDataFeed,
+    ]);
+    if (remote == null) {
+      stdout.writeln('签名常量=$fallback；没有可用的远程副本');
+      return (json: bundled, source: fallback);
+    }
+    if (ApiPackage.compareVersions(remote.version, bundledVersion) <= 0) {
+      stdout.writeln('签名常量=$fallback；远程 ${remote.version} 不高于内置');
+      return (json: bundled, source: fallback);
+    }
+    try {
+      final json = remote.constants;
+      V5Constants.fromJson(json);
+      final source = '远程 ${remote.version}';
+      stdout.writeln('签名常量=$source');
+      return (json: json, source: source);
+    } catch (_) {
+      stdout.writeln('签名常量=$fallback；远程常量校验失败');
+      return (json: bundled, source: fallback);
+    }
+  } catch (_) {
+    stdout.writeln('签名常量=$fallback；远程副本不可用');
+    return (json: bundled, source: fallback);
+  }
 }
 
 String _seriesId(String input) {

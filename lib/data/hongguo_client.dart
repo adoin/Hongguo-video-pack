@@ -123,13 +123,31 @@ class HongguoClient {
       _tv ??= TvResolver(client: _http, loadSigner: _loadBundledSigner);
 
   static Future<V5PlaybackSigner> _loadBundledSigner() async {
+    final remote = ApiPackages.shared.resolver;
+    if (remote != null) {
+      try {
+        return V5PlaybackSigner(
+          V5Constants.fromJson(remote.constants),
+          source: '远程 ${remote.version}',
+        );
+      } catch (_) {
+        AppLogs.shared.add(
+          LogLevel.warning,
+          '签名常量',
+          '远程 ${remote.version} 无法使用，改用内置副本',
+        );
+      }
+    }
     try {
       final raw = await rootBundle.loadString(
         'assets/protocol/v5/playback-v5-constants.json',
       );
       final json = jsonDecode(raw);
       if (json is! Map) throw StateError('播放签名常量无效');
-      return V5PlaybackSigner(V5Constants.fromJson(json));
+      return V5PlaybackSigner(
+        V5Constants.fromJson(json),
+        source: '内置 ${ResolverMaterial.bundledVersion}',
+      );
     } catch (_) {
       throw StateError('内置 v5 签名资源没有打进程序。当前工作目录里的源码文件不会被安装包使用。');
     }
