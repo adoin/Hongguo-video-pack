@@ -1,6 +1,10 @@
 # 红果来源 API 文档
 
-核对日期：2026-11-17（Asia/Shanghai）。此前播放链路曾完成独立取流及解码；今日无缓存复测出现主、备入口空正文，尚未恢复。新增官方旧 APK 的运行时配置调用链分析；各页历史成功仅代表对应日期，不声称覆盖官方全部 API。
+客户端启动时可加载 [独立 API 规则包](https://github.com/adoin/Hongputao-api)。搜索请求参数及列表字段、推荐详情路径及字段、OpenHongguo / 旧签名的回退顺序可以独立更新。网页来源域名、支持的解析器和签名实现属于客户端。包以 Tag 自动部署到 Release 和静态更新入口，客户端校验包大小、摘要、版本和字段后才替换已安装规则。
+
+发行版通过仓库 Actions 变量 `HONGPUTAO_API_FEED`、`HONGPUTAO_API_FALLBACK_FEED` 固定 EdgeOne 与 VPS 的公开 HTTPS `feed.json`。超时、非 200、重定向或内容验证失败时依次尝试备用源。配置任一地址的客户端不再直接访问 GitHub；两个地址都没配置时，使用 Release 或 Pages 作为开发兜底。包更新故障不影响已有配置和本地播放。
+
+核对日期：2026-12-09（Asia/Shanghai）。生产取流改为本机访客注册加 v5 播放模型，见 [电视端解析路径](tv-resolver.md)。旧 `video_detail` POST 与 video-tab GET 在本次无缓存请求中仍为空正文，只作回退。规则包不承载签名代码。各页历史成功只代表对应日期。
 
 | 文档 | 内容 |
 |---|---|
@@ -11,6 +15,7 @@
 | [独立 v5 实现](v5-independent.md) | 安装状态、签名字节绑定、材料与算法验证边界、当前发布门槛 |
 | [其他观测及参考程序](observed-and-reference.md) | 本次其他抓包路径、guoguo-juku、MiniReel、livingroom、注册实验 |
 | [内置播放与拼接衔接](playback.md) | 完整分集、实际画质、解密播放、状态隔离及任务入口 |
+| [电视端解析路径](tv-resolver.md) | 2026-12-09 起的分集目录、v5 播放模型和回退边界 |
 
 状态定义：
 

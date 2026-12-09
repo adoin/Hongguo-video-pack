@@ -131,6 +131,8 @@
 
 ## 2. 详情与完整分集
 
+2026-12-09 起，生产目录优先走 [电视端解析路径](tv-resolver.md) 的预加载接口。下面的旧 `video_detail` POST 与网页回退仍保留；本次无缓存请求里旧 POST 不是成功路径。
+
 `POST /novel/player/video_detail/v1/`
 
 ```json
@@ -142,6 +144,8 @@
 代码：`HongguoClient.fetchDrama`、`parseAppDrama`、`parseWebDrama`。已接入当前程序；具体来源当时是否成功须看对应请求，回退成功不证明 App 详情请求也成功。
 
 ## 3. 批量取流与清晰度
+
+2026-12-09 起，生产取流优先 `POST /novel/player/multi_video_model/player/v1`（gzip 正文、v5 `sign`）。下面的旧批量 POST 与 video-tab GET 仍是注入测试和失败回退，本次无缓存请求不能把它们写成当前成功路径。说明见 [电视端解析路径](tv-resolver.md)。
 
 `POST /novel/player/multi_video_model/v1/`
 

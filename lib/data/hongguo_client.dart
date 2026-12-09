@@ -1,15 +1,19 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
+
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+
 import '../domain/drama.dart';
 import 'request_signer.dart';
 import 'media_crypto.dart';
+import 'openhongguo_playback.dart';
+import 'api_package.dart';
+import '../services/api_packages.dart';
 import 'visitor_identity.dart';
 import 'runtime_playback_provider.dart';
-import 'v5/desktop_playback.dart';
+import 'tv_resolver.dart';
 import '../services/app_logs.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -78,6 +82,11 @@ List<MediaVariant> parsePlaybackInfo(Json info) {
 }
 
 /// App protocol adapter. No third-party parsing service or embedded account.
+///
+/// Production playback registers its own visitor and asks the v5 player route
+/// for a model. OpenHongguo and the older multi_video_model POST remain
+/// fallbacks. Injected signers, HTTP clients and runtime providers keep the
+/// previous test seams.
 class HongguoClient {
   HongguoClient({
     http.Client? client,
@@ -87,22 +96,28 @@ class HongguoClient {
     this.resolvePlayback,
   }) : _http = client ?? LoggedHttpClient(),
        identities = identities ?? VisitorIdentityStore.shared,
-       signer = signer ?? NativeRequestSigner() {
-    this.runtime =
-        runtime ??
-        (Platform.isAndroid &&
-                const bool.fromEnvironment('HONGPUTAO_V5_ANDROID_TEST') &&
-                client == null &&
-                signer == null &&
-                identities == null
-            ? V5DesktopPlayback(_http)
-            : null);
-  }
+       signer = signer ?? NativeRequestSigner(),
+       runtime = runtime,
+       _useBuiltInResolver =
+           client == null &&
+           signer == null &&
+           identities == null &&
+           runtime == null &&
+           resolvePlayback == null,
+       _openHongguo =
+           client == null &&
+           signer == null &&
+           identities == null &&
+           runtime == null;
   final http.Client _http;
   final RequestSigner signer;
   final VisitorIdentityProvider identities;
-  late final RuntimePlaybackProvider? runtime;
+  final RuntimePlaybackProvider? runtime;
+  final bool _useBuiltInResolver;
+  final bool _openHongguo;
   final Future<List<MediaVariant>> Function(Episode episode)? resolvePlayback;
+  TvResolver? _tv;
+  TvResolver get _builtIn => _tv ??= TvResolver(client: _http);
   final String deviceId = _deviceId();
   final String installId = _deviceId();
   static const appHost = 'api5-normal-sinfonlineb.fqnovel.com';
@@ -163,6 +178,15 @@ class HongguoClient {
 
   Future<Drama> fetchDrama(String input) async {
     final id = seriesIdFromInput(input);
+    if (_useBuiltInResolver) {
+      try {
+        return await _builtIn.fetchDrama(id);
+      } catch (error) {
+        AppLogs.shared.add(LogLevel.warning, '分集', '预加载目录失败，改用原详情入口。');
+      }
+    }
+    // Legacy detail POST. Empty bodies are expected on the current upstream;
+    // the web page remains the secondary catalog.
     try {
       final result = await _post('/novel/player/video_detail/v1/', {
         'series_id': id,
@@ -205,6 +229,43 @@ class HongguoClient {
     if (source != null) {
       return _resolvePlayback(await source.fetchModel(episode.id), episode);
     }
+    if (_useBuiltInResolver) {
+      try {
+        return await _resolvePlayback({
+          'data': {
+            'video_model_data': {
+              episode.id: {
+                'video_model': await _builtIn.fetchModel(episode.id),
+              },
+            },
+          },
+        }, episode);
+      } catch (error) {
+        AppLogs.shared.add(LogLevel.warning, '取流', '内置播放解析失败，尝试后续来源。');
+      }
+    }
+    if (!_openHongguo || !OpenHongguoPlayback.isSupported) {
+      return _legacyPlayback(episode);
+    }
+    final providers = ApiPackages.shared.current.playback;
+    for (final provider in providers) {
+      try {
+        return await switch (provider) {
+          PlaybackProvider.openhongguo => OpenHongguoPlayback.shared.resolve(
+            episode,
+          ),
+          PlaybackProvider.legacy => _legacyPlayback(episode),
+        };
+      } catch (_) {
+        if (provider == providers.last) rethrow;
+      }
+    }
+    throw StateError('没有可用的播放来源');
+  }
+
+  /// Older POST / video-tab chain. Kept for injected tests and as a fallback
+  /// when the v5 player route and OpenHongguo both fail.
+  Future<List<MediaVariant>> _legacyPlayback(Episode episode) async {
     final visitor = await identities.get();
     try {
       return await _fetchVariants(episode, visitor);
