@@ -2,7 +2,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:hongguo_studio/data/request_signer.dart';
 
-class CliSigner implements PlaybackFallbackSigner {
+class CliSigner implements PlaybackFallbackSigner, RuntimeRequestSigner {
+  @override
+  Future<SignedRequest> signRuntime(
+    Uri uri,
+    String body,
+    Map<String, String> device,
+  ) => _run({
+    'operation': 'runtime',
+    'url': uri.toString(),
+    'body': body,
+    'device': device,
+  });
   @override
   Future<SignedRequest> sign(String body, Map<String, String> device) async {
     return _sign(body, device, false);
@@ -16,16 +27,18 @@ class CliSigner implements PlaybackFallbackSigner {
     Map<String, String> device,
     bool fallback,
   ) async {
+    return _run({
+      'body': body,
+      'device': device,
+      if (fallback) 'operation': 'playbackFallback',
+    });
+  }
+
+  Future<SignedRequest> _run(Map<String, dynamic> input) async {
     final process = await Process.start('node', ['assets/protocol/worker.cjs']);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.drain<void>();
-    process.stdin.writeln(
-      jsonEncode({
-        'body': body,
-        'device': device,
-        if (fallback) 'operation': 'playbackFallback',
-      }),
-    );
+    process.stdin.writeln(jsonEncode(input));
     await process.stdin.close();
     final code = await process.exitCode;
     await errors;

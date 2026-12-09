@@ -7,6 +7,20 @@ import org.junit.Test
 
 /** Independent fqapp vectors published by N3urda/hongguoTV 7444bb01 and hongguo-drama v7.1. */
 class PlayerSignerTest {
+    @Test fun runtimeRequestsKeepSignedBytesAndRejectOtherDestinations() {
+        val device=mapOf("device_id" to "1000000000000001","iid" to "2000000000000001")
+        val now=System.currentTimeMillis()
+        val query=Signer.encode(device+mapOf("aid" to "8662","ts" to (now/1000).toString(),"_rticket" to now.toString()))
+        val url="https://is.snssdk.com/service/settings/v3/?$query"
+        val body=byteArrayOf(0)
+        val signed=PlayerSigner.runtimeRequest(url,body,device)
+        assertEquals(url,signed.url)
+        assertArrayEquals(body,signed.body)
+        assertEquals(digest("MD5",body).hex(),signed.headers["x-ss-stub"])
+        assertThrows(IllegalArgumentException::class.java) { PlayerSigner.runtimeRequest(url.replace("is.snssdk.com","untrusted.test"),body,device) }
+        assertThrows(IllegalArgumentException::class.java) { PlayerSigner.runtimeRequest(url.replace("https:","http:"),body,device) }
+        assertThrows(IllegalArgumentException::class.java) { PlayerSigner.runtimeRequest(url,body,device+mapOf("iid" to "2000000000000002")) }
+    }
     @Test fun originalPostAndFallbackUseTheSameSignerAndBindTheirActualBodies() {
         val device=VendorConstants.device+mapOf("device_id" to "1000000000000001","iid" to "2000000000000001")
         val body="""{"mixed_video_id_map":{"1004":["123"]}}""".toByteArray()

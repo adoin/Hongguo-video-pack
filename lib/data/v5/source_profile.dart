@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A coherent virtual Android source environment for the desktop adapter.
+// These are app/environment properties; per-install IDs are generated separately.
+
+final class V5SourceProfile {
+  const V5SourceProfile({
+    required this.model,
+    required this.brand,
+    required this.manufacturer,
+    required this.osVersion,
+    required this.osApi,
+    required this.width,
+    required this.height,
+    required this.dpi,
+    required this.build,
+  });
+  final String model, brand, manufacturer, osVersion, build;
+  final int osApi, width, height, dpi;
+  static const appVersion = '7.4.3.32';
+  static const appVersionCode = 74332;
+  static const desktop = V5SourceProfile(
+    model: 'DT1901A',
+    brand: 'smartisan',
+    manufacturer: 'smartisan',
+    osVersion: '9',
+    osApi: 28,
+    width: 720,
+    height: 1280,
+    dpi: 320,
+    build: 'PQ3A.190705.09211140',
+  );
+  String get userAgent =>
+      'com.phoenix.read/$appVersionCode (Linux; U; Android $osVersion; zh_CN; $model; Build/$build)';
+  Map<String, Object> get registrationHeader => {
+    'display_name': '红果免费短剧',
+    'aid': 8662,
+    'channel': 'update_64',
+    'package': 'com.phoenix.read',
+    'app_version': appVersion,
+    'version_code': appVersionCode,
+    'update_version_code': appVersionCode,
+    'manifest_version_code': appVersionCode,
+    'app_version_minor': '',
+    'sdk_version': '3.7.0-rc.34-fanqie-xiaoshuo',
+    'sdk_target_version': 29,
+    'git_hash': '',
+    'os': 'Android',
+    'os_version': osVersion,
+    'os_api': osApi,
+    'device_model': model,
+    'device_brand': brand,
+    'device_manufacturer': manufacturer,
+    'cpu_abi': 'arm64-v8a',
+    'release_build': build,
+    'density_dpi': dpi,
+    'display_density': 'xhdpi',
+    'resolution': '${height}x$width',
+    'language': 'zh',
+    'timezone': 8,
+    'access': 'wifi',
+    'not_request_sender': 0,
+    'rom': build.split('.').first,
+    'rom_version': '$build release-keys',
+    'sig_hash': '56a962410c494bbaf0b58dba20cae56f',
+    'region': 'CN',
+    'tz_name': 'Asia/Shanghai',
+    'tz_offset': 28800,
+    'sim_region': 'cn',
+    'oaid_may_support': false,
+    'device_platform': 'android',
+    'pre_installed_channel': '',
+    'is_system_app': 0,
+    'sdk_flavor': 'china',
+    'guest_mode': 0,
+    'custom': {
+      'account_region_src': 'fallback',
+      'host_bit': 64,
+      'account_region': 'cn',
+      'dragon_device_type': 'phone',
+    },
+  };
+  Map<String, String> get query => {
+    'ac': 'wifi',
+    'aid': '8662',
+    'app_name': 'novelread',
+    'channel': 'update_64',
+    'compliance_status': '0',
+    'device_brand': brand,
+    'device_platform': 'android',
+    'device_type': model,
+    'dpi': '$dpi',
+    'dragon_device_type': 'phone',
+    'host_abi': 'arm64-v8a',
+    'is_android_pad_screen': '0',
+    'language': 'zh',
+    'manifest_version_code': '$appVersionCode',
+    'need_personal_recommend': '1',
+    'os': 'android',
+    'os_api': '$osApi',
+    'os_version': osVersion,
+    'player_so_load': '1',
+    'pv_player': '$appVersionCode',
+    'resolution': '$width*$height',
+    'rom_version': '$build release-keys',
+    'ssmix': 'a',
+    'update_version_code': '$appVersionCode',
+    'version_code': '$appVersionCode',
+    'version_name': appVersion,
+  };
+}

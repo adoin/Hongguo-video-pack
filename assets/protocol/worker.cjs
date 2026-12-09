@@ -9,7 +9,9 @@ readline.createInterface({ input: process.stdin, terminal: false }).once('line',
     const input = JSON.parse(line);
     if (!input.device || !/^[1-9]\d{15,19}$/.test(input.device.device_id) || !/^[1-9]\d{15,19}$/.test(input.device.iid)) throw Error('Invalid visitor identity');
     let signed;
-    if (input.operation === 'search') {
+    if (input.operation === 'runtime') {
+      signed = player.runtimeRequest(input.url, input.body, input.device);
+    } else if (input.operation === 'search') {
       const allowed = new Set(['query','tab_type','count','bookshelf_search_plan','user_is_login','offset','search_id','passback']);
       if (!input.query || typeof input.query.query !== 'string' || [...input.query.query].length < 1 || [...input.query.query].length > 80) throw Error('Invalid search');
       for (const [key,value] of Object.entries(input.query)) {

@@ -38,8 +38,19 @@ abstract class SearchRequestSigner {
   );
 }
 
+abstract class RuntimeRequestSigner {
+  Future<SignedRequest> signRuntime(
+    Uri uri,
+    String body,
+    Map<String, String> device,
+  );
+}
+
 class NativeRequestSigner
-    implements PlaybackFallbackSigner, SearchRequestSigner {
+    implements
+        PlaybackFallbackSigner,
+        SearchRequestSigner,
+        RuntimeRequestSigner {
   static const channel = MethodChannel('dev.hongguo.studio/platform');
   Future<String>? _worker;
   Future<String> _prepare() async {
@@ -66,6 +77,18 @@ class NativeRequestSigner
         'body': body,
         'device': device,
       }, 'signPlaybackFallback');
+
+  @override
+  Future<SignedRequest> signRuntime(
+    Uri uri,
+    String body,
+    Map<String, String> device,
+  ) => _run({
+    'operation': 'runtime',
+    'url': uri.toString(),
+    'body': body,
+    'device': device,
+  }, 'signRuntime');
 
   @override
   Future<SignedRequest> signSearch(
