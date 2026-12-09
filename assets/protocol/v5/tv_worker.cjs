@@ -51,6 +51,36 @@ if (input.mode === 'self-test') {
   process.stdout.write(JSON.stringify({ passed }));
   process.exit(0);
 }
+if (input.mode === 'fixed') {
+  const body = Buffer.from(String(input.body || ''), 'base64');
+  const stamp = Number(input.stamp);
+  const keys = input.keys || [
+    'aid', 'app_name', 'version_code', 'version_name', 'manifest_version_code',
+    'channel', 'device_platform', 'device_type', 'os_version', 'update_version_code',
+    'iid', 'cdid', 'device_id', '_rticket'
+  ];
+  const official = !!input.official;
+  const tuned = signer.tuneKeys(input.values, body, stamp, keys, official);
+  const ts = Math.floor(stamp / 1000) >>> 0;
+  const words = input.words.map(function (n) { return n >>> 0; });
+  const processState = {
+    nonce: input.nonce,
+    started: input.started,
+    now: input.now,
+    launch: input.launch,
+    pid: input.pid
+  };
+  const medusa = signer.medusa(input.values, ts, tuned.q, tuned.m, words, processState, official);
+  const helios = signer.helios(ts, words[3]);
+  const signedHeaders = {
+    'X-Khronos': String(ts),
+    'X-Helios': helios,
+    'X-Medusa': medusa
+  };
+  if (!official || body.length) signedHeaders['X-SS-STUB'] = tuned.m.toString('hex').toUpperCase();
+  process.stdout.write(JSON.stringify({ query: tuned.query, headers: headers(signedHeaders) }));
+  process.exit(0);
+}
 const body = Buffer.from(String(input.body || ''), 'base64');
 const stamp = Number(input.stamp);
 if (!Number.isFinite(stamp)) throw new Error('invalid stamp');

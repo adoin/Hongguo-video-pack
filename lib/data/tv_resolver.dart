@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import '../domain/drama.dart';
 import '../services/app_logs.dart';
 import '../services/app_storage.dart';
+import 'v5_playback_signer.dart';
 import 'visitor_identity.dart';
 
 const _playbackHost = 'api5-normal-sinfonlineb.fqnovel.com';
@@ -24,30 +25,23 @@ const _detailUa =
 const _registerUa =
     'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 
-const _signerAssets = [
-  'passport-shim.js',
-  'playback-v5-carrier.js',
-  'playback-v5-constants.json',
-  'playback-v5-sign.js',
-  'tv_worker.cjs',
-];
-
 /// Anonymous catalog and playback resolution.
 ///
 /// Episode lists use the signed preload detail route. Playable addresses use
-/// the gzip player route with the v5 envelope. Both were checked against the
-/// current upstream; the older video-tab GET is kept only as a signer mode.
+/// the gzip player route with the v5 envelope. Signing is pure Dart on every
+/// platform. The older video-tab GET is not the production route.
 class TvResolver {
-  TvResolver({http.Client? client, this.directory, this.workerDirectory})
+  TvResolver({http.Client? client, this.directory, V5PlaybackSigner? signer})
     : _http = client ?? http.Client(),
-      _ownsClient = client == null;
+      _ownsClient = client == null,
+      _signerOverride = signer;
 
   final http.Client _http;
   final bool _ownsClient;
   final Future<Directory> Function()? directory;
-  final String? workerDirectory;
+  final V5PlaybackSigner? _signerOverride;
   _PlaybackIdentity? _identity;
-  Future<String>? _worker;
+  Future<V5PlaybackSigner>? _signer;
 
   void close() {
     if (_ownsClient) _http.close();
@@ -79,13 +73,10 @@ class TvResolver {
         );
         final device = _oneShotDevice();
         final values = _detailQuery(device);
-        final signed = await _sign(
-          mode: 'keys',
-          values: values,
-          body: body,
-          stamp: stamp,
-          keys: [...values.keys.toList()..sort(), '_rticket'],
-        );
+        final signed = (await _playbackSigner()).signKeys(values, body, stamp, [
+          ...values.keys.toList()..sort(),
+          '_rticket',
+        ]);
         final response =
             await _send('POST', _playbackHost, _detailPath, signed, body, {
               'User-Agent': _detailUa,
@@ -135,9 +126,8 @@ class TvResolver {
     for (final host in [_playbackHost, _playbackHostAlternate]) {
       try {
         final stamp = DateTime.now().millisecondsSinceEpoch;
-        final signed = await _sign(
-          mode: 'sign',
-          values: {
+        final signed = (await _playbackSigner()).sign(
+          {
             'aid': '8662',
             'app_name': 'novelread',
             'version_code': '74332',
@@ -152,8 +142,8 @@ class TvResolver {
             'cdid': identity.cdid,
             'device_id': identity.deviceId,
           },
-          body: body,
-          stamp: stamp,
+          body,
+          stamp,
         );
         final response = await _send('POST', host, _playerPath, signed, body, {
           'User-Agent': _playerUa,
@@ -396,7 +386,7 @@ class TvResolver {
     String method,
     String host,
     String path,
-    _Signed signed,
+    V5Signed signed,
     List<int> body,
     Map<String, String> headers,
   ) async {
@@ -416,85 +406,22 @@ class TvResolver {
     return response.bodyBytes;
   }
 
-  Future<_Signed> _sign({
-    required String mode,
-    required Map<String, String> values,
-    required List<int> body,
-    required int stamp,
-    List<String>? keys,
-  }) async {
-    final worker = await (_worker ??= _prepareWorker());
-    final node = await _nodeExecutable();
-    final process = await Process.start(node, [worker]);
-    final output = process.stdout.transform(utf8.decoder).join();
-    final errors = process.stderr.transform(utf8.decoder).join();
-    process.stdin.add(
-      utf8.encode(
-        jsonEncode({
-          'mode': mode,
-          'values': values,
-          'body': base64Encode(body),
-          'stamp': stamp,
-          'keys': ?keys,
-        }),
-      ),
-    );
-    await process.stdin.close();
-    final exit = await process.exitCode.timeout(
-      const Duration(seconds: 15),
-      onTimeout: () {
-        process.kill();
-        return -1;
-      },
-    );
-    final text = await output;
-    final errorText = await errors;
-    if (exit != 0 || text.isEmpty) {
-      AppLogs.shared.add(
-        LogLevel.error,
-        '签名',
-        errorText.isEmpty ? '播放签名进程退出 $exit' : '播放签名进程失败',
-      );
-      throw StateError('播放签名失败');
-    }
-    final decoded = jsonDecode(text);
-    if (decoded is! Map ||
-        decoded['query'] is! String ||
-        decoded['headers'] is! Map) {
-      throw StateError('播放签名结果无效');
-    }
-    return _Signed(
-      decoded['query'] as String,
-      Map<String, String>.from(decoded['headers'] as Map),
-    );
+  Future<V5PlaybackSigner> _playbackSigner() {
+    final override = _signerOverride;
+    if (override != null) return Future.value(override);
+    return _signer ??= _loadSigner();
   }
 
-  Future<String> _nodeExecutable() async {
-    final bundled = p.join(
-      p.dirname(Platform.resolvedExecutable),
-      'runtime',
-      Platform.isWindows ? 'node.exe' : 'node',
-    );
-    if (await File(bundled).exists()) return bundled;
-    return Platform.isWindows ? 'node.exe' : 'node';
-  }
-
-  Future<String> _prepareWorker() async {
-    final override = workerDirectory;
-    if (override != null) return p.join(override, 'tv_worker.cjs');
-    final dev = Directory('assets/protocol/v5');
-    if (await File(p.join(dev.path, 'tv_worker.cjs')).exists()) {
-      return p.join(dev.path, 'tv_worker.cjs');
-    }
-    final root = await appSupportDirectory();
-    final dir = await Directory(
-      p.join(root.path, 'protocol-v5'),
-    ).create(recursive: true);
-    for (final name in _signerAssets) {
-      final data = await rootBundle.loadString('assets/protocol/v5/$name');
-      await File(p.join(dir.path, name)).writeAsString(data, flush: true);
-    }
-    return p.join(dir.path, 'tv_worker.cjs');
+  Future<V5PlaybackSigner> _loadSigner() async {
+    final dev = File('assets/protocol/v5/playback-v5-constants.json');
+    final text = await dev.exists()
+        ? await dev.readAsString()
+        : await rootBundle.loadString(
+            'assets/protocol/v5/playback-v5-constants.json',
+          );
+    final json = jsonDecode(text);
+    if (json is! Map) throw StateError('播放签名常量无效');
+    return V5PlaybackSigner(V5Constants.fromJson(json));
   }
 }
 
@@ -506,12 +433,6 @@ class _PlaybackIdentity {
 class _OneShotDevice {
   const _OneShotDevice(this.deviceId, this.installId);
   final String deviceId, installId;
-}
-
-class _Signed {
-  const _Signed(this.query, this.headers);
-  final String query;
-  final Map<String, String> headers;
 }
 
 /// Parses the preload detail envelope into a complete, ordered episode list.

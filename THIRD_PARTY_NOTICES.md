@@ -41,6 +41,9 @@ GPL-3.0-only. The only local edit is the `passport` import: upstream
 `passport-sign.js` has no license grant and is not included.
 `passport-shim.js` and `tv_worker.cjs` are project code; the shim implements
 standard SM3 (GM/T 0004-2012) and the branch mixer the GPL signer calls.
+`lib/data/v5_playback_signer.dart` is the pure Dart port of those same GPL
+modules plus the shim. It is the signer used on Android and Windows.
+`tv_worker.cjs` stays only so tests can compare that port with Node.
 `test/fixtures/signing-v5-official.json` is the upstream synthetic vector file
 `core/internal/jsresolver/testdata/signing-v5-official.json` (clock
 `1800000000000`, nonce `synthetic`, random words `0x80000000`). It contains no

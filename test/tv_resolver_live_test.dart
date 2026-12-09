@@ -9,10 +9,7 @@ void main() {
     'live catalog and player model for the reference series',
     () async {
       final folder = await Directory.systemTemp.createTemp('tv-resolver-');
-      final resolver = TvResolver(
-        directory: () async => folder,
-        workerDirectory: 'assets/protocol/v5',
-      );
+      final resolver = TvResolver(directory: () async => folder);
       try {
         final drama = await resolver.fetchDrama('7671966197985856536');
         expect(drama.episodes.length, greaterThan(1));
