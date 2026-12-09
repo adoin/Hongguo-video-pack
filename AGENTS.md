@@ -47,6 +47,7 @@ These skills contain domain-specific best practices that MUST be followed.
 
 - 实施前必须阅读 `.agents/notes/active/` 与 `.agents/notes/prohibited/` 的相关文件。
 - 项目整体契约：`.agents/notes/active/hongguo-studio.md`。
+- 用户明确恢复暂停工作时，先检查 `.agents/checkpoints/` 的恢复记录；检查点是临时任务状态，不替代 active/prohibited 规格，也不授权自动继续或发布。
 - 搜索与来源适配：`.agents/notes/active/search-and-source-integration.md`。
 - 禁止重复的搜索方案：`.agents/notes/prohibited/search-fallbacks.md`。
 - Windows 独立运行约束：`.agents/notes/prohibited/windows-jvm-dependency.md`。

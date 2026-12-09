@@ -1,17 +1,21 @@
 # 红果来源 API 文档
 
-客户端启动时可加载 [独立 API 规则包](https://github.com/adoin/Hongputao-api)。搜索请求参数及列表字段、推荐详情路径及字段、内置播放来源顺序可以独立更新。网页来源域名、支持的解析器和签名实现属于客户端。包以 Tag 自动部署到 Release 和静态更新入口，客户端校验包大小、摘要、版本和字段后才替换已安装规则。
+客户端启动时可加载 [独立 API 规则包](https://github.com/adoin/Hongputao-api)。搜索请求参数及列表字段、推荐详情路径及字段、OpenHongguo / 旧签名的回退顺序可以独立更新。网页来源域名、支持的解析器和签名实现属于客户端。包以 Tag 自动部署到 Release 和静态更新入口，客户端校验包大小、摘要、版本和字段后才替换已安装规则。
 
 发行版通过仓库 Actions 变量 `HONGPUTAO_API_FEED`、`HONGPUTAO_API_FALLBACK_FEED` 固定 EdgeOne 与 VPS 的公开 HTTPS `feed.json`。超时、非 200、重定向或内容验证失败时依次尝试备用源。配置任一地址的客户端不再直接访问 GitHub；两个地址都没配置时，使用 Release 或 Pages 作为开发兜底。包更新故障不影响已有配置和本地播放。
 
-核对日期：2026-11-13（Asia/Shanghai）。当前播放 GET 入口及完整 Argus/Ladon 签名已独立验证；首次注册、搜索 JSON 接口与详情相关推荐保留各页日期，不声称覆盖官方全部 API。
+核对日期：2026-12-09（Asia/Shanghai）。生产取流改为本机访客注册加 v5 播放模型，见 [电视端解析路径](tv-resolver.md)。旧 `video_detail` POST 与 video-tab GET 在本次无缓存请求中仍为空正文，只作回退。规则包不承载签名代码。各页历史成功只代表对应日期。
 
 | 文档 | 内容 |
 |---|---|
 | [网页接口](website.md) | 官网搜索、分类、榜单、详情、分集、受保护播放入口 |
 | [App 核心接口](app-core.md) | 搜索与游标、详情、批量取流、媒体信息、签名、访客身份 |
+| [官方运行时配置](official-runtime.md) | 官方 7.3.9.32 APK 的设置更新、场景路由、模型过期策略与会话边界 |
+| [官方完整请求对照](official-request-schema.md) | 7.4.3.32 全字段结构、Cookie 生命周期及 MetaSec v5 缺口 |
+| [独立 v5 实现](v5-independent.md) | 安装状态、签名字节绑定、材料与算法验证边界、当前发布门槛 |
 | [其他观测及参考程序](observed-and-reference.md) | 本次其他抓包路径、guoguo-juku、MiniReel、livingroom、注册实验 |
 | [内置播放与拼接衔接](playback.md) | 完整分集、实际画质、解密播放、状态隔离及任务入口 |
+| [电视端解析路径](tv-resolver.md) | 2026-12-09 起的分集目录、v5 播放模型和回退边界 |
 
 状态定义：
 

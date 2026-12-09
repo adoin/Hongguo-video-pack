@@ -235,4 +235,24 @@ function sign(
     },
   };
 }
-module.exports = { sign, argus, ladon };
+function runtimeRequest(url, body, device) {
+  const uri = new URL(url);
+  const appHosts = ['api5-normal-sinfonlineb.fqnovel.com', 'api5-normal-sinfonlinec.fqnovel.com'];
+  const paths = ['/reading/ugc/ab/config/v', '/novel/player/multi_video_model/v1/', '/novel/player/multi_video_model/player/v1/', '/novel/player/multi_video_model/preload/v1/'];
+  if (uri.protocol !== 'https:' || uri.username || uri.password || uri.port || uri.hash ||
+      !((uri.hostname === 'is.snssdk.com' && uri.pathname === '/service/settings/v3/') ||
+        (appHosts.includes(uri.hostname) && paths.includes(uri.pathname))) ||
+      typeof body !== 'string' || Buffer.byteLength(body) === 0 || Buffer.byteLength(body) > 65536 ||
+      uri.searchParams.get('aid') !== '8662' ||
+      !['device_id','iid'].every(k => /^[1-9]\d{15,19}$/.test(device[k]) && uri.searchParams.get(k) === device[k])) throw Error('Invalid runtime request');
+  const ts = Number(uri.searchParams.get('ts'));
+  if (!Number.isSafeInteger(ts) || Math.abs(ts - Date.now()/1000) > 60) throw Error('Invalid runtime time');
+  const query = uri.search.slice(1), payload = Buffer.from(body), random = crypto.randomBytes(4);
+  const stub = hash('md5',payload).toString('hex');
+  return {url: uri.toString(), body: payload, method: 'POST', headers: {
+    'x-khronos': String(ts), 'x-ss-req-ticket': uri.searchParams.get('_rticket') || String(ts*1000),
+    'x-ss-stub': stub, 'x-argus': argus(query,ts,device,random.readUInt32LE(),stub),
+    'x-ladon': ladon(ts,random),
+  }};
+}
+module.exports = { sign, argus, ladon, runtimeRequest };

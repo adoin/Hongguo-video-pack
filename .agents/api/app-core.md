@@ -1,8 +1,19 @@
 # App 核心 API
 
-核对日期：2026-11-02。App 包名 `com.phoenix.read`，当前抓包版本 `7.3.9.32 / 73932`，App 标识 `aid=8662`、`app_name=novelread`。历史取流使用的版本参数与签名环境不同，不能统一替换后声称仍可用。
+核对日期：2026-11-17。App 包名 `com.phoenix.read`，历史抓包版本 `7.3.9.32 / 73932`，本轮手机及更新后的诊断实例为 `7.4.3.32 / 74332`；App 标识 `aid=8662`、`app_name=novelread`。版本参数与签名环境必须区分，不能统一替换后声称仍可用。
 
 ## 网关与鉴权边界
+
+### 2026-11-17 完整请求与 SDK 版本纠正
+
+官方模型请求的 4 字节 `x-argus` / `x-ladon` 与 `x-helios` / `x-medusa` 属于一套组合，不能仅凭短头长度认定签名不完整。11 月 2 日成功样本与本轮样本的 Medusa 封装都为 v5；现有旧 Medusa 参考实现为 v3，后来的完整 Argus/Ladon 是另一协议族。详见 [全字段对照及 v5 隔离验证](official-request-schema.md)。隔离 v5 路径已在独立身份和一次进程重启后取得第 1、4、13、16 集并实际解码，但尚未并入 GPL 工程或发布。
+
+### 2026-11-17 单集接入实验（未接入正式链路）
+
+- 用户报告 Android 0.3.7 无缓存播放“全球死考”失败。本机以同一来源代码读取《全球死考：刚下刑场你让我去考试一季》完整分集成功，但原 POST 与 video-tab GET 均返回 HTTP 200 空正文；独立注册也出现无有效身份的响应。尚未取得用户手机或官方 App 同时刻的成功请求，不能断言是某一签名字段或域名变化。
+- 用户提供 MiniReel 0.4.7 APK，与 `cartawi/minireel` 的旧公开源码不同：APK 默认配置为 `log5-applog-lf.fqnovel.com` 注册，编译字符串包含单集 `/novel/player/video_model/v1/` 与 Argus/Ladon。包内声明引用 `LiuWQ0809/hongguo-android` 提交 `1267cdb` 的 `PlayerSign.java`。这些静态证据不等于已还原完整 APK 行为。
+- 在隔离诊断目录使用该 GPL 上游签名、注册请求构造和单集 JSON 请求做联网实验：注册既出现无有效身份，也取得有效非零身份；7.3.5.32 单集签名请求仍返回空正文。再将版本参数及签名版本统一为 APK 配置的 7.3.9.32，并携带注册响应中的允许会话 Cookie，仍为空正文。未拿到媒体，未通过解码，不能将这个候选作为正式播放回退。
+- 实验不引入第三方解析服务、不导入 MiniReel 私有身份、不将 Java 作为产品运行依赖；Java 只在临时探针中执行。当前缺少 0.4.7 对应源码或真实运行对照，后续不能凭这次局部重建声称 APK 本身必然不能播放，也不应重复相同参数组合并将偶发成功称为长期稳定。
 
 ### 2026-11-13 当前取流适配
 
@@ -120,6 +131,8 @@
 
 ## 2. 详情与完整分集
 
+2026-12-09 起，生产目录优先走 [电视端解析路径](tv-resolver.md) 的预加载接口。下面的旧 `video_detail` POST 与网页回退仍保留；本次无缓存请求里旧 POST 不是成功路径。
+
 `POST /novel/player/video_detail/v1/`
 
 ```json
@@ -131,6 +144,8 @@
 代码：`HongguoClient.fetchDrama`、`parseAppDrama`、`parseWebDrama`。已接入当前程序；具体来源当时是否成功须看对应请求，回退成功不证明 App 详情请求也成功。
 
 ## 3. 批量取流与清晰度
+
+2026-12-09 起，生产取流优先 `POST /novel/player/multi_video_model/player/v1`（gzip 正文、v5 `sign`）。下面的旧批量 POST 与 video-tab GET 仍是注入测试和失败回退，本次无缓存请求不能把它们写成当前成功路径。说明见 [电视端解析路径](tv-resolver.md)。
 
 `POST /novel/player/multi_video_model/v1/`
 

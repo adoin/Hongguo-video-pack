@@ -68,6 +68,17 @@ class MainActivity : FlutterActivity() {
                         audio.setStreamVolume(AudioManager.STREAM_MUSIC, kotlin.math.round(value * maximum).toInt(), 0)
                         result.success(null)
                     }
+                    "signRuntime" -> {
+                        val url=requireNotNull(call.argument<String>("url"))
+                        val body=requireNotNull(call.argument<String>("body"))
+                        val device=requireNotNull(call.argument<Map<String,String>>("device"))
+                        worker.execute {
+                            try {
+                                val signed=PlayerSigner.runtimeRequest(url,body.toByteArray(Charsets.UTF_8),device)
+                                runOnUiThread { result.success(mapOf("url" to signed.url,"headers" to signed.headers,"body" to body,"method" to "POST")) }
+                            } catch (_:Exception) { runOnUiThread { result.error("SIGN","无法准备播放请求，请重试",null) } }
+                        }
+                    }
                     "sign", "signPlaybackFallback" -> {
                         val body = requireNotNull(call.argument<String>("body"))
                         val device = requireNotNull(call.argument<Map<String, String>>("device"))

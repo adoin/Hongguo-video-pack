@@ -40,10 +40,16 @@ abstract class VisitorIdentityProvider {
 
 /// Each installation registers its own visitor. No captured identity or account.
 class VisitorIdentityStore implements VisitorIdentityProvider {
-  VisitorIdentityStore({required this.file, http.Client? client})
-    : _http = client ?? LoggedHttpClient();
+  VisitorIdentityStore({
+    required this.file,
+    http.Client? client,
+    this.registrationHost = 'log5-applog.fqnovel.com',
+    this.runtimeProfile = false,
+  }) : _http = client ?? LoggedHttpClient();
   final Future<File> Function() file;
   final http.Client _http;
+  final String registrationHost;
+  final bool runtimeProfile;
   RegisteredVisitor? _current;
   Future<RegisteredVisitor>? _pending;
   bool _loaded = false;
@@ -176,6 +182,27 @@ class VisitorIdentityStore implements VisitorIdentityProvider {
               'account_region': 'cn',
               'dragon_device_type': 'phone',
             },
+            // Optional coherent profile for the isolated runtime experiment.
+            if (runtimeProfile) ...{
+              'app_version_minor': '7.3.9.32',
+              'git_hash': '3a88f4e',
+              'os_version': '16',
+              'os_api': 36,
+              'device_model': '25053RT47C',
+              'device_brand': 'Redmi',
+              'device_manufacturer': 'Redmi',
+              'release_build': 'b5e187f',
+              'density_dpi': 520,
+              'display_density': 'mdpi',
+              'resolution': '1280x2772',
+              'carrier': 'CHINA MOBILE',
+              'mcc_mnc': '46000',
+              'rom': 'eng.root.20231116.160340',
+              'rom_version': 'W528JS release-keys',
+              'ipv6_list': <String>[],
+              'sim_serial_number': <String>[],
+              'oaid_may_support': false,
+            },
           },
         }),
       ),
@@ -207,11 +234,21 @@ class VisitorIdentityStore implements VisitorIdentityProvider {
     List<int> body,
     int now,
   ) async {
+    if (!{
+      'log5-applog.fqnovel.com',
+      'log5-applog-lf.fqnovel.com',
+    }.contains(registrationHost)) {
+      throw const VisitorInitializationException(reason: 'registration_host');
+    }
     final response = await _http
         .post(
-          Uri.https('log5-applog.fqnovel.com', '/service/2/device_register/', {
+          Uri.https(registrationHost, '/service/2/device_register/', {
             'tt_data': 'a',
-            'okhttp_version': '4.2.243.31-douyin',
+            if (runtimeProfile) ...{
+              'cronet_version': '8d40f833_2026-03-03',
+              'ttnet_version': '4.2.243.31-douyin',
+            } else
+              'okhttp_version': '4.2.243.31-douyin',
             'use_store_region_cookie': '1',
           }),
           headers: {
@@ -222,8 +259,15 @@ class VisitorIdentityStore implements VisitorIdentityProvider {
             'sdk-version': '2',
             'passport-sdk-version': '5051452',
             'x-vc-bdturing-sdk-version': '4.0.3.cn',
-            'User-Agent':
-                'com.phoenix.read/73932 (Linux; U; Android 9; zh_CN; DT1901A)',
+            'User-Agent': runtimeProfile
+                ? 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)'
+                : 'com.phoenix.read/73932 (Linux; U; Android 9; zh_CN; DT1901A)',
+            if (runtimeProfile) ...{
+              'Accept': 'application/json',
+              'x-ss-dp': '8662',
+              'lc': '101',
+              'x-neptune': '-8|50:51:59:30:40:47:49:39',
+            },
           },
           body: body,
         )

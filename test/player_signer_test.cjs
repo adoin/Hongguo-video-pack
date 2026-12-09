@@ -3,6 +3,20 @@ const assert = require("node:assert/strict");
 const player = require("../assets/protocol/player_signer.cjs");
 const crypto = require("node:crypto");
 
+test("runtime signing preserves the supplied query and zero-byte settings body", () => {
+  const device = {device_id:"1000000000000001",iid:"2000000000000001"};
+  const params = new URLSearchParams({...device,aid:"8662",ts:String(Math.floor(Date.now()/1000)),_rticket:String(Date.now())});
+  const url = "https://is.snssdk.com/service/settings/v3/?" + params;
+  const signed = player.runtimeRequest(url,"\0",device);
+  assert.equal(signed.url,url);
+  assert.equal(signed.body.toString(),"\0");
+  assert.equal(signed.headers["x-ss-stub"],crypto.createHash("md5").update(Buffer.from([0])).digest("hex"));
+  assert.throws(()=>player.runtimeRequest(url.replace("is.snssdk.com","untrusted.test"),"\0",device));
+  assert.throws(()=>player.runtimeRequest(url.replace("https:","http:"),"\0",device));
+  assert.throws(()=>player.runtimeRequest(url,"\0",{...device,iid:"2000000000000002"}));
+  assert.throws(()=>player.runtimeRequest(url,"",device));
+});
+
 test("original POST binds the actual body and never adds a Medusa header", () => {
   const device = { device_id: "1000000000000001", iid: "2000000000000001" };
   const options = {

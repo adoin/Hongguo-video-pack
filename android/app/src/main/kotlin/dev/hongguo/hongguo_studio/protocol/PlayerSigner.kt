@@ -206,6 +206,20 @@ private fun decodeForm(value: String): String = runCatching {
 internal object PlayerSigner {
     const val LICENSE_ID = 1_611_921_764L
     private val random = SecureRandom()
+    fun runtimeRequest(url: String, body: ByteArray, device: Map<String,String>): Signer.Request {
+        val uri=java.net.URI(url)
+        val appHosts=setOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-sinfonlinec.fqnovel.com")
+        val paths=setOf("/reading/ugc/ab/config/v","/novel/player/multi_video_model/v1/","/novel/player/multi_video_model/player/v1/","/novel/player/multi_video_model/preload/v1/")
+        require(uri.scheme=="https" && uri.userInfo==null && uri.port == -1 && uri.fragment==null)
+        require((uri.host=="is.snssdk.com" && uri.path=="/service/settings/v3/") || (uri.host in appHosts && uri.path in paths))
+        require(body.isNotEmpty() && body.size<=65536)
+        val query=requireNotNull(uri.rawQuery)
+        require(queryParam(query,"aid")=="8662")
+        require(listOf("device_id","iid").all { device[it]?.matches(Regex("^[1-9]\\d{15,19}$"))==true && queryParam(query,it)==device[it] })
+        val ts=requireNotNull(queryParam(query,"ts")?.toLongOrNull())
+        require(ts >= System.currentTimeMillis()/1000-60 && ts <= System.currentTimeMillis()/1000+60)
+        return Signer.Request(url,headers(query,body,ts)+mapOf("x-ss-req-ticket" to (queryParam(query,"_rticket") ?: (ts*1000).toString())),body)
+    }
     fun request(episode: String, device: Map<String,String>, body: ByteArray? = null): Signer.Request {
         require(episode.matches(Regex("^[0-9]{1,32}$")))
         require(listOf("device_id","iid").all { device[it]?.matches(Regex("^[1-9]\\d{15,19}$")) == true })
