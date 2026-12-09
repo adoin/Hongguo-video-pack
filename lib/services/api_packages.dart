@@ -8,43 +8,96 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../data/api_package.dart';
+import '../data/resolver_feed.dart';
 import 'app_logs.dart';
 import 'app_storage.dart';
+
+export '../data/resolver_feed.dart'
+    show feedUrls, readApiFeed, resolverDataFeed, scanResolverFeeds;
 
 typedef ApiPackageDownload = ({String version, String digest, Uint8List bytes});
 
 final class ApiPackages {
-  ApiPackages({required this.cache, required this.fetch});
+  ApiPackages({required this.cache, required this.fetch, this.fetchResolver});
 
   static final shared = ApiPackages(
     cache: () async => File(
       p.join((await appSupportDirectory()).path, 'data', 'api-package.json'),
     ),
     fetch: _GithubPackages().latest,
+    fetchResolver: _GithubPackages().latestResolver,
   );
 
   final Future<File> Function() cache;
   final Future<ApiPackageDownload?> Function(String currentVersion) fetch;
+  final Future<ResolverMaterial?> Function()? fetchResolver;
   ApiPackage _current = ApiPackage.bundled;
   ApiPackage get current => _current;
+  ResolverMaterial? _resolver;
+  String _resolverVersion = ResolverMaterial.bundledVersion;
+  Uint8List? _rulesBytes;
+  String? _rulesDigest;
+
+  /// Remote constants newer than the copy bundled in the app.
+  ResolverMaterial? get resolver {
+    final material = _resolver;
+    if (material == null) return null;
+    if (ApiPackage.compareVersions(material.version, ResolverMaterial.bundledVersion) <=
+        0) {
+      return null;
+    }
+    return material;
+  }
+
+  String get resolverLabel => resolver == null
+      ? '内置 ${ResolverMaterial.bundledVersion}'
+      : '远程 ${resolver!.version}';
   Future<void>? _refresh;
 
   Future<void> initialize() async {
     try {
       final file = await cache();
       if (!await file.exists() ||
-          await file.length() > ApiPackage.maxBytes * 2) {
+          await file.length() > ApiPackage.maxBytes * 4) {
         return;
       }
       final saved =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      final bytes = base64Decode(saved['body'] as String);
-      final package = _verify(bytes, saved['digest'] as String);
-      if (ApiPackage.compareVersions(package.version, _current.version) > 0) {
-        _current = package;
+      if (saved['body'] is String && saved['digest'] is String) {
+        try {
+          final bytes = base64Decode(saved['body'] as String);
+          final package = _verify(bytes, saved['digest'] as String);
+          if (ApiPackage.compareVersions(package.version, _current.version) >
+              0) {
+            _current = package;
+            _rulesBytes = bytes;
+            _rulesDigest = saved['digest'] as String;
+          }
+        } on Object {
+          AppLogs.shared.add(LogLevel.debug, 'API 包', '已缓存的规则无效，改用内置规则');
+        }
       }
+      _restoreResolver(saved['resolver']);
     } on Object {
       AppLogs.shared.add(LogLevel.debug, 'API 包', '无法读取本地规则包');
+    }
+  }
+
+  void _restoreResolver(Object? saved) {
+    if (saved is! Map) return;
+    try {
+      final material = ResolverMaterial(
+        saved['version'] as String,
+        base64Decode(saved['body'] as String),
+      );
+      ResolverMaterial.verifyDigest(material, saved['digest'] as String);
+      _validateStored(material);
+      if (ApiPackage.compareVersions(material.version, _resolverVersion) > 0) {
+        _resolver = material;
+        _resolverVersion = material.version;
+      }
+    } on Object {
+      AppLogs.shared.add(LogLevel.warning, '签名常量', '已缓存的远程常量无效，改用内置副本');
     }
   }
 
@@ -54,32 +107,91 @@ final class ApiPackages {
   Future<void> _download() async {
     try {
       final result = await fetch(_current.version);
-      if (result == null) return;
-      final package = _verify(result.bytes, result.digest);
-      if (result.version != package.version) {
-        throw const FormatException('API package tag mismatch');
+      if (result != null) {
+        final package = _verify(result.bytes, result.digest);
+        if (result.version != package.version) {
+          throw const FormatException('API package tag mismatch');
+        }
+        if (ApiPackage.compareVersions(package.version, _current.version) > 0) {
+          _current = package;
+          _rulesBytes = result.bytes;
+          _rulesDigest = result.digest;
+          _acceptResolver(package.resolver);
+          await _persist();
+        }
       }
-      if (ApiPackage.compareVersions(package.version, _current.version) <= 0) {
-        return;
-      }
-      final file = await cache();
-      await file.parent.create(recursive: true);
-      final pending = File('${file.path}.pending');
-      try {
-        await pending.writeAsString(
-          jsonEncode({
-            'digest': result.digest,
-            'body': base64Encode(result.bytes),
-          }),
-          flush: true,
-        );
-        await pending.rename(file.path);
-      } finally {
-        if (await pending.exists()) await pending.delete();
-      }
-      _current = package;
     } on Object {
       AppLogs.shared.add(LogLevel.debug, 'API 包', '检查更新失败，保留当前规则');
+    }
+    await _refreshResolver();
+  }
+
+  Future<void> _refreshResolver() async {
+    final load = fetchResolver;
+    if (load == null) return;
+    try {
+      final material = await load();
+      if (material == null) {
+        AppLogs.shared.add(LogLevel.debug, '签名常量', '没有可用的远程常量，保留当前副本');
+        return;
+      }
+      if (ApiPackage.compareVersions(material.version, _resolverVersion) <= 0) {
+        AppLogs.shared.add(
+          LogLevel.debug,
+          '签名常量',
+          '远程 ${material.version} 不高于当前 $_resolverVersion，保留当前副本',
+        );
+        return;
+      }
+      _resolver = material;
+      _resolverVersion = material.version;
+      await _persist();
+      AppLogs.shared.add(LogLevel.info, '签名常量', '已改用远程 ${material.version}');
+    } on Object {
+      AppLogs.shared.add(LogLevel.warning, '签名常量', '远程常量无效或不可用，保留当前副本');
+    }
+  }
+
+  void _acceptResolver(ResolverMaterial? material) {
+    if (material == null ||
+        ApiPackage.compareVersions(material.version, _resolverVersion) <= 0) {
+      return;
+    }
+    _resolver = material;
+    _resolverVersion = material.version;
+    AppLogs.shared.add(LogLevel.info, '签名常量', '已改用远程 ${material.version}');
+  }
+
+  Future<void> _persist() async {
+    final file = await cache();
+    final saved = <String, dynamic>{};
+    if (await file.exists()) {
+      try {
+        final existing = jsonDecode(await file.readAsString());
+        if (existing is Map<String, dynamic>) saved.addAll(existing);
+      } on Object {
+        saved.clear();
+      }
+    }
+    if (_rulesBytes != null && _rulesDigest != null) {
+      saved['digest'] = _rulesDigest;
+      saved['body'] = base64Encode(_rulesBytes!);
+    }
+    if (_resolver != null) {
+      saved['resolver'] = {
+        'version': _resolver!.version,
+        'digest': 'sha256:${sha256.convert(_resolver!.bytes)}',
+        'body': base64Encode(_resolver!.bytes),
+      };
+    }
+    if (saved.isEmpty) return;
+    await file.parent.create(recursive: true);
+    final pending = File('${file.path}.pending');
+    try {
+      await pending.writeAsString(jsonEncode(saved), flush: true);
+      await pending.rename(file.path);
+    } finally {
+      if (await pending.exists()) await pending.delete();
     }
   }
 
@@ -92,21 +204,38 @@ final class ApiPackages {
   }
 }
 
+void _validateStored(ResolverMaterial material) {
+  ResolverMaterial.decode({
+    'schema': 1,
+    'version': material.version,
+    'digest': 'sha256:${sha256.convert(material.bytes)}',
+    'body': base64Encode(material.bytes),
+  });
+}
+
 final class _GithubPackages {
   static const _repo = 'adoin/Hongputao-api';
   static const _filename = 'hongputao-api.json';
   static const _metadataLimit = 128 * 1024;
   static const _timeout = Duration(seconds: 6);
 
+  Future<ResolverMaterial?> latestResolver() async {
+    final client = http.Client();
+    try {
+      return await scanResolverFeeds(client, [...feedUrls(), resolverDataFeed]);
+    } finally {
+      client.close();
+    }
+  }
+
   Future<ApiPackageDownload?> latest(String currentVersion) async {
-    const edge = String.fromEnvironment('HONGPUTAO_API_FEED');
-    const vps = String.fromEnvironment('HONGPUTAO_API_FALLBACK_FEED');
-    final configured = [edge, vps].where((value) => value.isNotEmpty).toList();
-    if (configured.isNotEmpty) return _staticLatest(currentVersion, configured);
+    final configured = feedUrls();
+    if (configured.length != 1 ||
+        configured.single != 'https://adoin.github.io/Hongputao-api/feed.json') {
+      return _staticLatest(currentVersion, configured);
+    }
     if (!Platform.isWindows || !await _hasGithubCli()) {
-      return _staticLatest(currentVersion, [
-        'https://adoin.github.io/Hongputao-api/feed.json',
-      ]);
+      return _staticLatest(currentVersion, configured);
     }
     final metadata = await _ghBytes([
       'api',
@@ -222,33 +351,8 @@ Future<ApiPackageDownload?> fetchStaticApiPackage(
   Duration timeout = const Duration(seconds: 6),
 }) async {
   for (final url in urls.take(2)) {
-    final abort = Completer<void>();
     try {
-      final uri = Uri.tryParse(url);
-      if (uri == null ||
-          uri.scheme != 'https' ||
-          uri.host.isEmpty ||
-          uri.port != 443 ||
-          uri.userInfo.isNotEmpty ||
-          uri.hasQuery ||
-          uri.hasFragment ||
-          !uri.path.endsWith('/feed.json')) {
-        throw const FormatException('Invalid API feed URL');
-      }
-      final request =
-          http.AbortableRequest('GET', uri, abortTrigger: abort.future)
-            ..followRedirects = false
-            ..headers['accept'] = 'application/json';
-      final response = await client.send(request).timeout(timeout);
-      if (response.statusCode != 200) {
-        await response.stream.listen(null).cancel();
-        throw StateError('API package feed HTTP ${response.statusCode}');
-      }
-      final data = await _readBytes(
-        response.stream,
-        ApiPackage.maxBytes * 2,
-      ).timeout(timeout);
-      final json = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
+      final json = await readApiFeed(client, url, timeout);
       final digest = json['digest'] as String;
       final bytes = base64Decode(json['body'] as String);
       final package = ApiPackages._verify(bytes, digest);
@@ -261,8 +365,6 @@ Future<ApiPackageDownload?> fetchStaticApiPackage(
       return (version: package.version, digest: digest, bytes: bytes);
     } on Object {
       // A failed origin cannot displace an already verified package.
-    } finally {
-      abort.complete();
     }
   }
   return null;

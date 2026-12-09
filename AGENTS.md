@@ -44,6 +44,7 @@ These skills contain domain-specific best practices that MUST be followed.
 # 项目规格入口
 
 - 来源 API 文档总入口：`.agents/api/README.md`（网页、App 核心、其他抓包与参考程序，含验证状态）。
+- 架构说明：`docs/architecture.md`（应用本体与解析层、v5 路径、内置与在线资源、发布和诊断）。
 
 - 实施前必须阅读 `.agents/notes/active/` 与 `.agents/notes/prohibited/` 的相关文件。
 - 项目整体契约：`.agents/notes/active/hongguo-studio.md`。

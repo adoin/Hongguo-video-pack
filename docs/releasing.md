@@ -23,6 +23,10 @@
 - 发包包含 Windows 安装器、备用便携 ZIP、arm64 APK、对应源码 ZIP、SHA256SUMS。测试或任一构建失败时不创建 Release。
 - 只有发布 job 有 `contents: write`，其余 job 为只读。Release 已存在时创建失败，不静默覆盖既有正式版本。
 
+## v5 签名常量
+
+`playback-v5-constants.json` 的在线副本走现有 `feed.json` 校验，不走安装包发布。合并到 `main` 后，`.github/workflows/publish-resolver.yml` 把 `scripts/pack_v5_resolver.py` 生成的 `feed.json` 推到 `resolver-data` 分支。版本号、校验和回退见 [架构说明](architecture.md)。Gitee 镜像不包含这份数据。
+
 ## 首次配置
 
 仓库需要四个 Actions secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。必须使用本项目原有发布签名，否则旧 APK 无法升级。

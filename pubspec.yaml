@@ -35,6 +35,7 @@ flutter:
   assets:
     - assets/branding/
     - assets/protocol/
+    - assets/protocol/v5/
     - licenses/
     - THIRD_PARTY_NOTICES.md
 

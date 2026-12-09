@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hongguo_studio/data/api_package.dart';
 import 'package:hongguo_studio/data/discovery_client.dart';
+import 'package:hongguo_studio/data/v5_playback_signer.dart';
 import 'package:hongguo_studio/services/api_packages.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -185,4 +186,228 @@ void main() {
       expect(paths, ['/api/search/v2', '/api/search/v2', '/api/search/v3']);
     },
   );
+
+  test('bundled resolver version matches the asset label', () async {
+    final label = (await File(
+      'assets/protocol/v5/resolver-version.txt',
+    ).readAsString()).trim();
+    expect(label, ResolverMaterial.bundledVersion);
+  });
+
+  test('schema 3 resolver verifies, and a bad digest does not decode', () async {
+    final constants = await File(
+      'assets/protocol/v5/playback-v5-constants.json',
+    ).readAsBytes();
+    final package = ApiPackage.decode(
+      resolverPackage('1.1.0', constants: constants),
+    );
+    expect(package.version, '0.0.0');
+    expect(package.resolver!.version, '1.1.0');
+    expect(package.resolver!.bytes, constants);
+    V5Constants.fromJson(package.resolver!.constants);
+
+    expect(
+      () => ApiPackage.decode(
+        resolverPackage(
+          '1.1.0',
+          constants: constants,
+          digest: 'sha256:${'ab' * 32}',
+        ),
+      ),
+      throwsFormatException,
+    );
+    final schema1 = utf8.encode(
+      jsonEncode({
+        'schema': 1,
+        'version': '1.0.0',
+        'search': {
+          ...ApiPackage.bundled.search,
+          'path': '/api/search/v2',
+          'keyword': 'q',
+          'items': 'entries',
+        },
+        'recommendations': ApiPackage.bundled.recommendations,
+        'playback': ['openhongguo'],
+        'resolver': {'schema': 1},
+      }),
+    );
+    expect(
+      () => ApiPackage.decode(Uint8List.fromList(schema1)),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'a bad or older remote resolver keeps the last good copy, and schema 1 does not erase it',
+    () async {
+      final parent = Directory(
+        Platform.environment['HONGPUTAO_TEST_TEMP'] ??
+            Directory.systemTemp.path,
+      );
+      final folder = await parent.createTemp('resolver-cache-');
+      final file = File('${folder.path}/verified.json');
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+        await folder.delete(recursive: true);
+      });
+      final constants = await File(
+        'assets/protocol/v5/playback-v5-constants.json',
+      ).readAsBytes();
+      ResolverMaterial? remote = resolverMaterial('1.2.0', constants);
+      var failRemote = false;
+      ApiPackageDownload? rules = download('1.4.0');
+      final store = ApiPackages(
+        cache: () async => file,
+        fetch: (_) async => rules,
+        fetchResolver: () async {
+          if (failRemote) throw const FormatException('bad resolver');
+          return remote;
+        },
+      );
+      await store.refresh();
+      expect(store.current.version, '1.4.0');
+      expect(store.resolver!.version, '1.2.0');
+      expect(store.resolverLabel, '远程 1.2.0');
+
+      failRemote = true;
+      await store.refresh();
+      expect(store.resolver!.version, '1.2.0');
+
+      failRemote = false;
+      remote = resolverMaterial('1.0.1', constants);
+      await store.refresh();
+      expect(store.resolver!.version, '1.2.0');
+
+      remote = resolverMaterial('1.0.0', constants);
+      rules = download('1.4.1');
+      await store.refresh();
+      expect(store.current.version, '1.4.1');
+      expect(store.resolver!.version, '1.2.0');
+
+      remote = null;
+      rules = download('1.4.2');
+      await store.refresh();
+      expect(store.current.version, '1.4.2');
+      expect(store.resolver!.version, '1.2.0');
+
+      final restarted = ApiPackages(
+        cache: () async => file,
+        fetch: (_) async => null,
+        fetchResolver: () async => throw const SocketException('offline'),
+      );
+      await restarted.initialize();
+      expect(restarted.current.version, '1.4.2');
+      expect(restarted.resolver!.version, '1.2.0');
+      expect(restarted.resolver!.bytes, constants);
+    },
+  );
+
+  test('resolver feeds skip a bad copy and ignore schema 1', () async {
+    final constants = await File(
+      'assets/protocol/v5/playback-v5-constants.json',
+    ).readAsBytes();
+    final good = resolverPackage('1.3.0', constants: constants);
+    final older = resolverPackage('1.2.0', constants: constants);
+    final client = MockClient((request) async {
+      expect(request.followRedirects, false);
+      if (request.url.host == 'bad.example') {
+        return http.Response(
+          jsonEncode({
+            'version': '0.0.0',
+            'digest': 'sha256:${'00' * 32}',
+            'body': base64Encode(good),
+          }),
+          200,
+        );
+      }
+      if (request.url.host == 'rules.example') {
+        final bytes = packageBytes('2.0.0');
+        return http.Response(
+          jsonEncode({
+            'version': '2.0.0',
+            'digest': 'sha256:${sha256.convert(bytes)}',
+            'body': base64Encode(bytes),
+          }),
+          200,
+        );
+      }
+      final bytes = request.url.host == 'old.example' ? older : good;
+      return http.Response(
+        jsonEncode({
+          'version': '0.0.0',
+          'digest': 'sha256:${sha256.convert(bytes)}',
+          'body': base64Encode(bytes),
+        }),
+        200,
+      );
+    });
+    addTearDown(client.close);
+    final found = await scanResolverFeeds(client, [
+      'https://bad.example/feed.json',
+      'https://rules.example/feed.json',
+      'https://good.example/feed.json',
+    ]);
+    expect(found!.version, '1.3.0');
+    final ranked = await scanResolverFeeds(client, [
+      'https://old.example/feed.json',
+      'https://good.example/feed.json',
+    ]);
+    expect(ranked!.version, '1.3.0');
+  });
+
+  test('pack script feed matches the bundled constants byte for byte', () async {
+    final result = await Process.run('python3', [
+      'scripts/pack_v5_resolver.py',
+      '--stdout',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    final feed = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+    final bytes = base64Decode(feed['body'] as String);
+    expect(feed['digest'], 'sha256:${sha256.convert(bytes)}');
+    expect(feed['version'], '0.0.0');
+    final package = ApiPackage.decode(bytes);
+    expect(package.version, '0.0.0');
+    expect(package.playback, [PlaybackProvider.openhongguo]);
+    expect(package.resolver!.version, ResolverMaterial.bundledVersion);
+    expect(
+      package.resolver!.bytes,
+      await File('assets/protocol/v5/playback-v5-constants.json').readAsBytes(),
+    );
+    V5Constants.fromJson(package.resolver!.constants);
+  });
+}
+
+Uint8List resolverPackage(
+  String version, {
+  required Uint8List constants,
+  String? digest,
+}) => Uint8List.fromList(
+  utf8.encode(
+    jsonEncode({
+      'schema': 3,
+      'version': '0.0.0',
+      'search': ApiPackage.bundled.search,
+      'recommendations': ApiPackage.bundled.recommendations,
+      'playback': ['openhongguo'],
+      'theater': {'channel': '找剧'},
+      'resolver': {
+        'schema': 1,
+        'version': version,
+        'digest': digest ?? 'sha256:${sha256.convert(constants)}',
+        'body': base64Encode(constants),
+      },
+    }),
+  ),
+);
+
+ResolverMaterial resolverMaterial(String version, Uint8List constants) {
+  final digest = 'sha256:${sha256.convert(constants)}';
+  final material = ResolverMaterial.decode({
+    'schema': 1,
+    'version': version,
+    'digest': digest,
+    'body': base64Encode(constants),
+  });
+  ResolverMaterial.verifyDigest(material, digest);
+  return material;
 }

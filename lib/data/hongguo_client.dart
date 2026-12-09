@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../domain/drama.dart';
@@ -14,6 +15,7 @@ import '../services/api_packages.dart';
 import 'visitor_identity.dart';
 import 'runtime_playback_provider.dart';
 import 'tv_resolver.dart';
+import 'v5_playback_signer.dart';
 import '../services/app_logs.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -117,7 +119,40 @@ class HongguoClient {
   final bool _openHongguo;
   final Future<List<MediaVariant>> Function(Episode episode)? resolvePlayback;
   TvResolver? _tv;
-  TvResolver get _builtIn => _tv ??= TvResolver(client: _http);
+  TvResolver get _builtIn =>
+      _tv ??= TvResolver(client: _http, loadSigner: _loadBundledSigner);
+
+  static Future<V5PlaybackSigner> _loadBundledSigner() async {
+    final remote = ApiPackages.shared.resolver;
+    if (remote != null) {
+      try {
+        return V5PlaybackSigner(
+          V5Constants.fromJson(remote.constants),
+          source: '远程 ${remote.version}',
+        );
+      } catch (_) {
+        AppLogs.shared.add(
+          LogLevel.warning,
+          '签名常量',
+          '远程 ${remote.version} 无法使用，改用内置副本',
+        );
+      }
+    }
+    try {
+      final raw = await rootBundle.loadString(
+        'assets/protocol/v5/playback-v5-constants.json',
+      );
+      final json = jsonDecode(raw);
+      if (json is! Map) throw StateError('播放签名常量无效');
+      return V5PlaybackSigner(
+        V5Constants.fromJson(json),
+        source: '内置 ${ResolverMaterial.bundledVersion}',
+      );
+    } catch (_) {
+      throw StateError('内置 v5 签名资源没有打进程序。当前工作目录里的源码文件不会被安装包使用。');
+    }
+  }
+
   final String deviceId = _deviceId();
   final String installId = _deviceId();
   static const appHost = 'api5-normal-sinfonlineb.fqnovel.com';
@@ -178,12 +213,17 @@ class HongguoClient {
 
   Future<Drama> fetchDrama(String input) async {
     final id = seriesIdFromInput(input);
+    final notes = <String>[];
     if (_useBuiltInResolver) {
       try {
         return await _builtIn.fetchDrama(id);
       } catch (error) {
-        AppLogs.shared.add(LogLevel.warning, '分集', '预加载目录失败，改用原详情入口。');
+        final detail = error is StateError ? error.message : '$error';
+        notes.add('内置 v5 目录：\n$detail');
+        AppLogs.shared.add(LogLevel.warning, '分集', detail);
       }
+    } else {
+      notes.add('内置 v5 目录：未启用，因为调用方注入了测试客户端或签名器。');
     }
     // Legacy detail POST. Empty bodies are expected on the current upstream;
     // the web page remains the secondary catalog.
@@ -193,11 +233,12 @@ class HongguoClient {
       });
       return parseAppDrama(result, id);
     } catch (appError) {
-      for (final uri in [
-        Uri.https('hongguoduanju.com', '/detail', {'series_id': id}),
-        Uri.https('hongguoduanju.com', '/player/$id'),
-      ]) {
+      notes.add('旧版详情接口：$appError');
+      for (final page in ['detail', 'player']) {
         try {
+          final uri = page == 'detail'
+              ? Uri.https('hongguoduanju.com', '/detail', {'series_id': id})
+              : Uri.https('hongguoduanju.com', '/player/$id');
           final response = await _http
               .get(
                 uri,
@@ -208,14 +249,22 @@ class HongguoClient {
               )
               .timeout(const Duration(seconds: 25));
           if (response.statusCode != 200) {
-            throw StateError('网页 HTTP ${response.statusCode}');
+            notes.add(
+              '网页$page HTTP ${response.statusCode} 正文${response.bodyBytes.length}字节',
+            );
+            continue;
           }
           return parseWebDrama(utf8.decode(response.bodyBytes), id);
-        } catch (_) {
-          continue;
+        } catch (error) {
+          final detail = error is FormatException
+              ? error.message
+              : error is StateError
+              ? error.message
+              : error.runtimeType.toString();
+          notes.add('网页$page：$detail');
         }
       }
-      throw StateError('读取剧集失败：$appError；网页回退也未返回有效分集');
+      throw StateError(notes.join('\n'));
     }
   }
 
@@ -488,8 +537,9 @@ Drama parseWebDrama(String html, String expectedId) {
   }
   final ids = detail['vid_list'] as List? ?? [];
   if (ids.isEmpty) throw const FormatException('网页没有分集');
-  if (integer(detail['episode_cnt']) > ids.length) {
-    throw const FormatException('网页未返回完整分集');
+  final declared = integer(detail['episode_cnt']);
+  if (declared > ids.length) {
+    throw FormatException('网页只有预览分集 ${ids.length}/$declared，不能当作完整目录');
   }
   return Drama(
     id: expectedId,

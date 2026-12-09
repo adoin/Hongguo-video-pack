@@ -3,25 +3,25 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../domain/drama.dart';
+import '../services/api_packages.dart';
 import '../services/app_logs.dart';
 import '../services/app_storage.dart';
+import 'catalog_session.dart';
 import 'v5_playback_signer.dart';
 import 'visitor_identity.dart';
+
+export 'catalog_session.dart' show parsePreloadDrama, ResolveTrace;
 
 const _playbackHost = 'api5-normal-sinfonlineb.fqnovel.com';
 const _playbackHostAlternate = 'api5-normal-sinfonlinea.fqnovel.com';
 const _registerHost = 'log5-applog-lf.fqnovel.com';
-const _detailPath = '/novel/player/multi_video_detail/preload/v1';
 const _playerPath = '/novel/player/multi_video_model/player/v1';
 const _playerUa =
     'com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)';
-const _detailUa =
-    'com.phoenix.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
 const _registerUa =
     'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 
@@ -31,17 +31,25 @@ const _registerUa =
 /// the gzip player route with the v5 envelope. Signing is pure Dart on every
 /// platform. The older video-tab GET is not the production route.
 class TvResolver {
-  TvResolver({http.Client? client, this.directory, V5PlaybackSigner? signer})
-    : _http = client ?? http.Client(),
-      _ownsClient = client == null,
-      _signerOverride = signer;
+  TvResolver({
+    http.Client? client,
+    this.directory,
+    V5PlaybackSigner? signer,
+    this.loadSigner,
+  }) : _http = client ?? http.Client(),
+       _ownsClient = client == null,
+       _signerOverride = signer;
 
   final http.Client _http;
   final bool _ownsClient;
   final Future<Directory> Function()? directory;
   final V5PlaybackSigner? _signerOverride;
+  final Future<V5PlaybackSigner> Function()? loadSigner;
+  final trace = ResolveTrace();
   _PlaybackIdentity? _identity;
+  bool _identityFromDisk = false;
   Future<V5PlaybackSigner>? _signer;
+  String? _signerKey;
 
   void close() {
     if (_ownsClient) _http.close();
@@ -51,50 +59,24 @@ class TvResolver {
     if (!RegExp(r'^[1-9]\d{0,31}$').hasMatch(seriesId)) {
       throw const FormatException('剧集 ID 无效');
     }
-    Object? last;
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        final stamp = DateTime.now().millisecondsSinceEpoch;
-        final body = utf8.encode(
-          jsonEncode({
-            'dr_scene': 'preload',
-            'series_id': seriesId,
-            'biz_param': {
-              'detail_page_version': 0,
-              'disable_digg_stat': false,
-              'disable_video_relate_book': false,
-              'need_all_video_definition': false,
-              'need_mp4_align': false,
-              'source': 7,
-              'use_os_player': false,
-              'use_server_dns': false,
-            },
-          }),
+    trace.steps.clear();
+    final session = CatalogSession(
+      http: _http,
+      signer: await _playbackSigner(),
+      trace: trace,
+    );
+    return session.fetchDrama(
+      seriesId,
+      registered: () async {
+        final identity = await _identityForPlayback();
+        return (
+          deviceId: identity.deviceId,
+          installId: identity.installId,
+          cdid: identity.cdid,
+          source: _identityFromDisk ? '沿用本机记录' : '新注册',
         );
-        final device = _oneShotDevice();
-        final values = _detailQuery(device);
-        final signed = (await _playbackSigner()).signKeys(values, body, stamp, [
-          ...values.keys.toList()..sort(),
-          '_rticket',
-        ]);
-        final response =
-            await _send('POST', _playbackHost, _detailPath, signed, body, {
-              'User-Agent': _detailUa,
-              'Accept': 'application/json',
-              'Content-Type': 'application/json; charset=utf-8',
-              'X-XS-From-Web': '0',
-              'Sdk-Version': '2',
-              'X-SS-DP': '8662',
-            });
-        return parsePreloadDrama(
-          jsonDecode(utf8.decode(response)) as Map,
-          seriesId,
-        );
-      } catch (error) {
-        last = error;
-      }
-    }
-    throw StateError('分集目录暂不可用：$last');
+      },
+    );
   }
 
   Future<Map<String, dynamic>> fetchModel(String episodeId) async {
@@ -187,6 +169,7 @@ class TvResolver {
       try {
         final saved = jsonDecode(await file.readAsString());
         if (saved is Map && saved['version'] == 1) {
+          _identityFromDisk = true;
           return _identity = _PlaybackIdentity(
             saved['device_id'] as String,
             saved['install_id'] as String,
@@ -197,6 +180,7 @@ class TvResolver {
         /* Register again when the local file is unreadable. */
       }
     }
+    _identityFromDisk = false;
     final created = await _register();
     if (file != null) {
       await file.parent.create(recursive: true);
@@ -349,39 +333,6 @@ class TvResolver {
     return _PlaybackIdentity(deviceId, installId, cdid);
   }
 
-  Map<String, String> _detailQuery(_OneShotDevice device) => {
-    'ac': 'wifi',
-    'aid': '8662',
-    'app_name': 'novelread',
-    'channel': 'update_64',
-    'device_brand': 'Redmi',
-    'device_id': device.deviceId,
-    'device_platform': 'android',
-    'device_type': '25053RT47C',
-    'dpi': '520',
-    'iid': device.installId,
-    'language': 'zh',
-    'manifest_version_code': '73532',
-    'os': 'android',
-    'os_api': '36',
-    'os_version': '16',
-    'resolution': '1280*2772',
-    'ssmix': 'a',
-    'update_version_code': '73532',
-    'version_code': '73532',
-    'version_name': '7.3.5.32',
-  };
-
-  _OneShotDevice _oneShotDevice() {
-    final random = Random.secure();
-    String id() {
-      final text = List.generate(16, (_) => '${random.nextInt(10)}').join();
-      return '1${text.substring(1)}';
-    }
-
-    return _OneShotDevice(id(), id());
-  }
-
   Future<List<int>> _send(
     String method,
     String host,
@@ -409,17 +360,20 @@ class TvResolver {
   Future<V5PlaybackSigner> _playbackSigner() {
     final override = _signerOverride;
     if (override != null) return Future.value(override);
-    return _signer ??= _loadSigner();
+    final key = ApiPackages.shared.resolverLabel;
+    if (_signer != null && _signerKey == key) return _signer!;
+    _signerKey = key;
+    return _signer = _loadSigner();
   }
 
   Future<V5PlaybackSigner> _loadSigner() async {
+    final loader = loadSigner;
+    if (loader != null) return loader();
     final dev = File('assets/protocol/v5/playback-v5-constants.json');
-    final text = await dev.exists()
-        ? await dev.readAsString()
-        : await rootBundle.loadString(
-            'assets/protocol/v5/playback-v5-constants.json',
-          );
-    final json = jsonDecode(text);
+    if (!await dev.exists()) {
+      throw StateError('播放签名常量不在当前目录，安装包应改走内置资源。');
+    }
+    final json = jsonDecode(await dev.readAsString());
     if (json is! Map) throw StateError('播放签名常量无效');
     return V5PlaybackSigner(V5Constants.fromJson(json));
   }
@@ -428,74 +382,4 @@ class TvResolver {
 class _PlaybackIdentity {
   const _PlaybackIdentity(this.deviceId, this.installId, this.cdid);
   final String deviceId, installId, cdid;
-}
-
-class _OneShotDevice {
-  const _OneShotDevice(this.deviceId, this.installId);
-  final String deviceId, installId;
-}
-
-/// Parses the preload detail envelope into a complete, ordered episode list.
-Drama parsePreloadDrama(Map<dynamic, dynamic> payload, String seriesId) {
-  if ('${payload['code'] ?? ''}' != '0') {
-    throw const FormatException('分集目录业务码无效');
-  }
-  final data = payload['data'];
-  if (data is! Map) throw const FormatException('分集目录缺少数据');
-  final entry = data[seriesId];
-  if (entry is! Map) throw const FormatException('分集目录未包含该剧');
-  if (entry['has_more'] == true || entry['has_more'] == 1) {
-    throw const FormatException('分集目录不完整');
-  }
-  final video = entry['video_data'];
-  if (video is! Map) throw const FormatException('分集目录缺少剧集信息');
-  if ('${video['content_type'] ?? ''}' == '1003') {
-    throw const FormatException('当前目录不是短剧分集');
-  }
-  final series = '${video['series_id_str'] ?? video['series_id'] ?? ''}';
-  if (series != seriesId) throw const FormatException('分集目录与请求剧集不一致');
-  for (final key in ['series_id', 'series_id_str']) {
-    if (video[key] != null && '${video[key]}' != seriesId) {
-      throw const FormatException('分集目录身份不一致');
-    }
-  }
-  if (video['has_more'] == true || video['has_more'] == 1) {
-    throw const FormatException('分集目录不完整');
-  }
-  final rows = video['video_list'];
-  if (rows is! List || rows.isEmpty || rows.length > 10000) {
-    throw const FormatException('分集列表无效');
-  }
-  final declared = int.tryParse('${video['episode_cnt'] ?? ''}');
-  if (declared != null && declared != rows.length) {
-    throw const FormatException('分集数量与目录不一致');
-  }
-  final episodes = <Episode>[];
-  final seen = <String>{};
-  for (var i = 0; i < rows.length; i++) {
-    final row = rows[i];
-    if (row is! Map) throw const FormatException('分集记录无效');
-    for (final key in ['series_id', 'series_id_str']) {
-      if (row[key] != null && '${row[key]}' != seriesId) {
-        throw const FormatException('分集属于其他剧集');
-      }
-    }
-    final id = '${row['vid'] ?? ''}';
-    if (!RegExp(r'^[1-9]\d{0,31}$').hasMatch(id) || !seen.add(id)) {
-      throw const FormatException('分集 ID 无效或重复');
-    }
-    final index = int.tryParse('${row['vid_index'] ?? ''}');
-    if (index != null && index != i + 1) {
-      throw const FormatException('分集编号不连续');
-    }
-    episodes.add(Episode(id, i + 1));
-  }
-  return Drama(
-    id: seriesId,
-    title: '${video['series_title'] ?? video['series_name'] ?? ''}',
-    cover: '${video['series_cover'] ?? ''}',
-    intro: '${video['series_intro'] ?? ''}',
-    source: '预加载分集目录',
-    episodes: episodes,
-  );
 }

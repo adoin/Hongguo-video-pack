@@ -1,0 +1,42 @@
+name: Publish v5 resolver data
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - assets/protocol/v5/playback-v5-constants.json
+      - assets/protocol/v5/resolver-version.txt
+      - scripts/pack_v5_resolver.py
+      - .github/workflows/publish-resolver.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: resolver-data
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build feed.json
+        run: python3 scripts/pack_v5_resolver.py --out dist/resolver
+      - name: Publish the resolver-data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cp dist/resolver/feed.json "$work/feed.json"
+          git -C "$work" init -b resolver-data
+          git -C "$work" add feed.json
+          git -C "$work" commit -m "Publish v5 resolver constants"
+          git -C "$work" push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:resolver-data

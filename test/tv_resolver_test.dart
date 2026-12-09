@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hongguo_studio/data/tv_resolver.dart';
+import 'package:hongguo_studio/data/v5_playback_signer.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 void main() {
   test('preload catalog rejects mismatched or incomplete episode lists', () {
@@ -60,6 +63,36 @@ void main() {
       }, '9'),
       throwsFormatException,
     );
+  });
+
+  test('empty preload report names the path and hides identities', () async {
+    final json =
+        jsonDecode(
+              await File(
+                'assets/protocol/v5/playback-v5-constants.json',
+              ).readAsString(),
+            )
+            as Map;
+    final folder = await Directory.systemTemp.createTemp('catalog-trace-');
+    final resolver = TvResolver(
+      client: MockClient((request) async => http.Response('', 200)),
+      signer: V5PlaybackSigner(V5Constants.fromJson(json)),
+      directory: () async => folder,
+    );
+    try {
+      await resolver.fetchDrama('7671966197985856536');
+      fail('empty catalog should fail');
+    } on StateError catch (error) {
+      expect(error.message, contains('目录路径=v5预加载'));
+      expect(error.message, contains('签名常量=内置 1.0.0'));
+      expect(error.message, contains('HTTP 200'));
+      expect(error.message, contains('正文0字节'));
+      expect(error.message, isNot(contains('device_id')));
+      expect(error.message, isNot(matches(RegExp(r'\b\d{16,}\b'))));
+    } finally {
+      resolver.close();
+      await folder.delete(recursive: true);
+    }
   });
 
   test('GPL v5 signer matches the synthetic official vectors', () async {

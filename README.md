@@ -89,6 +89,14 @@ flutter test test/live_protocol_test.dart
 ./android/gradlew.bat -p android :app:testDebugUnitTest
 ```
 
+程序分层、v5 解析、签名常量的在线更新和诊断说明见 [架构说明](docs/architecture.md)。
+
+分集目录探测（在仓库根目录运行，输出可直接粘贴，不含身份和地址）：
+
+```powershell
+dart run tool/catalog_probe.dart
+```
+
 Windows Release 整体检查：在项目根目录运行 `build/windows/x64/runner/Release/hongguo_studio.exe --acceptance`。结果写入 `.local/acceptance/result.json`，只记录画质、轨道、时长和任务事件，不记录媒体密钥或临时地址。
 
 `--smoke` 用于验证打包的原生 FFmpeg 引擎。可选外部 FFmpeg 测试需要 PATH 中的 ffmpeg/ffprobe，或设置 `HONGGUO_FFMPEG` / `HONGGUO_FFPROBE`；普通应用使用内置引擎。
@@ -104,7 +112,7 @@ GitHub Actions 自动构建/Release 流程及首次签名 Secrets 配置见 [doc
 ## 结构与许可
 
 - `lib/`：共享界面、单剧数据、任务编排、缓存、媒体校验与导出。
-- `assets/protocol/`：Windows 签名适配；`android/.../protocol/`：Android 原生签名适配。
+- `assets/protocol/`：Windows 签名适配；`assets/protocol/v5/`：v5 签名常量，安装包内置，并可由规则包通道在线更新。见 [架构说明](docs/architecture.md)。`android/.../protocol/`：Android 原生签名适配。
 - `android/.../MainActivity.kt`：签名桥接、系统文件导入/保存及文件预览。
 - `scripts/`：本地签名准备、可重复打包、Inno Setup 安装包构建与安装 / 卸载验证。
 - `installer/`：Windows 安装器与简体中文翻译（来自 jrsoftware/issrc 官方仓库，保留原文件声明）。
