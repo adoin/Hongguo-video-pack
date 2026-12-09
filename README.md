@@ -89,6 +89,12 @@ flutter test test/live_protocol_test.dart
 ./android/gradlew.bat -p android :app:testDebugUnitTest
 ```
 
+分集目录探测（在仓库根目录运行，输出可直接粘贴，不含身份和地址）：
+
+```powershell
+dart run tool/catalog_probe.dart
+```
+
 Windows Release 整体检查：在项目根目录运行 `build/windows/x64/runner/Release/hongguo_studio.exe --acceptance`。结果写入 `.local/acceptance/result.json`，只记录画质、轨道、时长和任务事件，不记录媒体密钥或临时地址。
 
 `--smoke` 用于验证打包的原生 FFmpeg 引擎。可选外部 FFmpeg 测试需要 PATH 中的 ffmpeg/ffprobe，或设置 `HONGGUO_FFMPEG` / `HONGGUO_FFPROBE`；普通应用使用内置引擎。
