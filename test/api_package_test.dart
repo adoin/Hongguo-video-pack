@@ -181,7 +181,7 @@ void main() {
         apiPackage: () => rules,
         client: MockClient((request) async {
           expect(request.url.path, '/api/search/v2');
-          expect(request.url.queryParameters['q'], '重生');
+          expect(request.url.queryParameters['q'], '閲嶇敓');
           expect(request.followRedirects, false);
           return http.Response(
             jsonEncode({
@@ -195,7 +195,7 @@ void main() {
         }),
       );
       addTearDown(client.close);
-      final result = await client.search('重生');
+      final result = await client.search('閲嶇敓');
       expect(result.page, 1);
       expect(result.total, 0);
     },
@@ -264,10 +264,10 @@ void main() {
         }),
       );
       addTearDown(discovery.close);
-      await discovery.search('重生');
+      await discovery.search('閲嶇敓');
       rules = ApiPackage.decode(packageBytes('1.0.1', path: '/api/search/v3'));
-      await discovery.search('重生', page: 2);
-      await discovery.search('重生');
+      await discovery.search('閲嶇敓', page: 2);
+      await discovery.search('閲嶇敓');
       expect(paths, ['/api/search/v2', '/api/search/v2', '/api/search/v3']);
     },
   );
@@ -352,7 +352,7 @@ void main() {
       await store.refresh();
       expect(store.current.version, '1.4.0');
       expect(store.resolver!.version, '1.2.0');
-      expect(store.resolverLabel, '远程 1.2.0');
+      expect(store.resolverLabel, '杩滅▼ 1.2.0');
 
       failRemote = true;
       await store.refresh();
@@ -474,7 +474,7 @@ Uint8List resolverPackage(
       'search': ApiPackage.bundled.search,
       'recommendations': ApiPackage.bundled.recommendations,
       'playback': ['openhongguo'],
-      'theater': {'channel': '找剧'},
+      'theater': {'channel': '鎵惧墽'},
       'resolver': {
         'schema': 1,
         'version': version,
