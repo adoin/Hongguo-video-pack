@@ -2,7 +2,11 @@
 
 基址：`https://hongguoduanju.com`。普通页面为 GET HTML，主要业务数据来自页面中的 `window._ROUTER_DATA.loaderData`；部分页面含流式路由数据。解析页面数据，不执行抓到的任意 JavaScript。
 
-## 2026-10-26 搜索与相关剧集更新（当前实现）
+## 2026-12-14 搜索
+
+官网搜索 JSON 接口在本机返回 HTTP 444 或 403。Windows 和 Android 默认改用 OpenHongguo 的 Search，首屏失败时才尝试官网。已有本机搜索访客配置仍可优先使用。SDK 按游标翻页，重复页保留上一页并停止翻页，主动搜索重新请求。网页要求验证时显示来源错误。
+
+## 2026-10-26 搜索与相关剧集更新
 
 - 搜索页已改为客户端请求 `GET /api/search/result`。参数 `aid=8662`、`query=<关键词>`，第一页可省略 page，后页传 `page=2` 等；不是旧 HTML loader 的后页模拟。
 - 返回 `searchList`、`totalCount`、`pageNum`、`totalPages`、`hasMore`、`accessibleEpisodeCnt`。searchList 混有演员和剧集，正式剧集位于 video_data；只解析有正式剧集 ID 的条目，统计继续区分热度和播放。

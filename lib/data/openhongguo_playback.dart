@@ -106,17 +106,33 @@ final class OpenHongguoPlayback {
     String channel, {
     String? cursor,
     required int page,
+  }) => _catalog(channel, cursor, page, search: false);
+
+  Future<DiscoveryPage> search(String keyword, String? cursor, int page) =>
+      _catalog(keyword, cursor, page, search: true);
+
+  Future<DiscoveryPage> _catalog(
+    String query,
+    String? cursor,
+    int page, {
+    required bool search,
   }) async {
+    final label = search ? '搜索' : '剧场';
     if (cursor != null && cursor.length > 4096) {
-      throw const FormatException('剧场分页游标无效');
+      throw FormatException('$label分页游标无效');
     }
     Map<String, dynamic> feed;
     if (Platform.isAndroid) {
       final client = await _androidSdk();
       try {
-        final result = await client.discover(
-          ohg.DiscoverOptions(channel: channel, cursor: cursor ?? ''),
-        );
+        final result = search
+            ? await client.search(
+                query,
+                ohg.SearchOptions(cursor: cursor ?? ''),
+              )
+            : await client.discover(
+                ohg.DiscoverOptions(channel: query, cursor: cursor ?? ''),
+              );
         feed = {
           'items': result.items
               .map((item) => item.toJson())
@@ -125,17 +141,22 @@ final class OpenHongguoPlayback {
           'cursor': result.cursor,
         };
       } on ohg.OpenhongguoException catch (error) {
-        throw StateError('剧场暂不可用（${error.code.wire}）');
+        throw StateError('$label暂不可用（${error.code.wire}）');
       }
     } else if (Platform.isWindows) {
       final response = await _windowsCall(
-        (profile) => ['discover', profile, channel, cursor ?? ''],
+        (profile) => [
+          search ? 'search' : 'discover',
+          profile,
+          query,
+          cursor ?? '',
+        ],
       );
       final value = response['feed'];
-      if (value is! Map<String, dynamic>) throw StateError('剧场暂不可用，请刷新重试');
+      if (value is! Map<String, dynamic>) throw StateError('$label暂不可用，请刷新重试');
       feed = value;
     } else {
-      throw UnsupportedError('当前平台不支持剧场');
+      throw UnsupportedError('当前平台不支持$label');
     }
     return parseTheaterFeed(feed, page: page, previousCursor: cursor);
   }

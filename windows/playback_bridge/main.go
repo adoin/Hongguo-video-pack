@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/beilunyang/openhongguo/adapters"
 	"github.com/beilunyang/openhongguo/sdk"
@@ -26,18 +28,25 @@ func main() {
 	out := result{Failure: "invalid_request"}
 	if len(os.Args) == 3 && regexp.MustCompile(`^[0-9]{10,24}$`).MatchString(os.Args[1]) && filepath.IsAbs(os.Args[2]) {
 		out = resolve(os.Args[1], os.Args[2])
-	} else if len(os.Args) == 5 && os.Args[1] == "discover" && filepath.IsAbs(os.Args[2]) &&
+	} else if len(os.Args) == 5 && filepath.IsAbs(os.Args[2]) &&
 		len(os.Args[4]) <= 4096 {
-		out = discover(os.Args[2], os.Args[3], os.Args[4])
+		out = catalog(os.Args[1], os.Args[2], os.Args[3], os.Args[4])
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		os.Exit(1)
 	}
 }
 
-func discover(profilePath, channel, cursor string) result {
-	switch channel {
-	case "找剧", "首页真人剧", "首页漫剧":
+func catalog(operation, profilePath, query, cursor string) result {
+	switch operation {
+	case "discover":
+		if query != "找剧" && query != "首页真人剧" && query != "首页漫剧" {
+			return result{Failure: "invalid_request"}
+		}
+	case "search":
+		if strings.TrimSpace(query) == "" || utf8.RuneCountInString(query) > 80 {
+			return result{Failure: "invalid_request"}
+		}
 	default:
 		return result{Failure: "invalid_request"}
 	}
@@ -47,7 +56,12 @@ func discover(profilePath, channel, cursor string) result {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	feed, err := client.Discover(ctx, sdk.DiscoverOptions{Channel: channel, Cursor: cursor})
+	var feed *sdk.Page[model.SeriesSummary]
+	if operation == "search" {
+		feed, err = client.Search(ctx, query, sdk.SearchOptions{Cursor: cursor})
+	} else {
+		feed, err = client.Discover(ctx, sdk.DiscoverOptions{Channel: query, Cursor: cursor})
+	}
 	if err != nil || feed == nil {
 		return result{Failure: "feed_unavailable"}
 	}

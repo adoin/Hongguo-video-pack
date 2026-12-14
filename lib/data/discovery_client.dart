@@ -12,15 +12,24 @@ import 'openhongguo_playback.dart';
 import '../services/api_packages.dart';
 import '../services/app_logs.dart';
 
-/// Public catalogue pages only. Opening a result still loads the full episode
-/// list through HongguoClient, never the preview-only IDs from a catalogue.
+typedef CatalogSearch =
+    Future<DiscoveryPage> Function(String keyword, String? cursor, int page);
+
+/// Opening a result still loads the full episode list through HongguoClient.
 class DiscoveryClient {
   DiscoveryClient({
     http.Client? client,
     this.appSearch,
     this.apiPackage,
+    CatalogSearch? catalogSearch,
     this.searchTimeout = const Duration(seconds: 15),
-  }) : _http = client ?? LoggedHttpClient();
+  }) : _http = client ?? LoggedHttpClient(),
+       _catalogSearch =
+           catalogSearch ??
+           (client == null && OpenHongguoPlayback.isSupported
+               ? OpenHongguoPlayback.shared.search
+               : null);
+  final CatalogSearch? _catalogSearch;
   final http.Client _http;
   AppSearchClient? appSearch;
   final ApiPackage Function()? apiPackage;
@@ -269,6 +278,28 @@ class DiscoveryClient {
         () => _WebSearchSession(_rules),
       );
       final rules = session.rules;
+      final catalogSearch = _catalogSearch;
+      if (catalogSearch != null && session.pages.isEmpty) {
+        try {
+          final result = await session.catalogPage(
+            catalogSearch,
+            keyword,
+            page,
+            relatedTo,
+          );
+          if (!identical(_webSessions[key], session)) {
+            throw StateError('搜索已被新请求替代');
+          }
+          return result;
+        } catch (_) {
+          if (page != 1 ||
+              session.catalogPages.isNotEmpty ||
+              !identical(_webSessions[key], session)) {
+            rethrow;
+          }
+          AppLogs.shared.add(LogLevel.warning, '搜索', '剧库搜索暂不可用，尝试官网搜索');
+        }
+      }
       final response = await _searchResponse(rules.searchUri(keyword, page));
       if (response.statusCode == 403) {
         throw StateError('搜索暂时需要来源验证，请稍后重试。');
@@ -390,9 +421,6 @@ class DiscoveryClient {
       scope: '官网分类片库索引＋搜索首批补充 · 非全站完整索引',
     );
   }
-
-  String _title(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[\s：:，,。.!！?？·《》、（）()\-]'), '');
 
   Future<List<DramaSummary>> enrichMetrics(
     List<DramaSummary> rows, {
@@ -560,10 +588,70 @@ class DiscoveryClient {
   void close() => _http.close();
 }
 
+String _title(String value) =>
+    value.toLowerCase().replaceAll(RegExp(r'[\s：:，,。.!！?？·《》、（）()\-]'), '');
+
 class _WebSearchSession {
   _WebSearchSession(this.rules);
   final ApiPackage rules;
   final pages = <int, Set<String>>{};
+  final catalogPages = <DiscoveryPage>[];
+
+  Future<DiscoveryPage> catalogPage(
+    CatalogSearch search,
+    String keyword,
+    int page,
+    String? relatedTo,
+  ) async {
+    if (page <= catalogPages.length) return catalogPages[page - 1];
+    final cursor = catalogPages.lastOrNull?.cursor;
+    if (page != catalogPages.length + 1 || (page > 1 && cursor == null)) {
+      throw StateError('搜索已过期，请重新搜索');
+    }
+    final batch = await search(keyword, cursor, page);
+    if (page <= catalogPages.length) return catalogPages[page - 1];
+    final ids = {
+      for (final previous in catalogPages)
+        for (final item in previous.items) item.id,
+    };
+    final fresh = batch.items.where((item) => ids.add(item.id)).toList();
+    if (fresh.isEmpty && catalogPages.isNotEmpty) {
+      final last = catalogPages.last;
+      return catalogPages.last = DiscoveryPage(
+        last.items,
+        page: last.page,
+        pages: last.page,
+        total: last.total,
+        scope: last.scope,
+        totalPagesKnown: false,
+      );
+    }
+    if (relatedTo != null) {
+      fresh.removeWhere(
+        (item) =>
+            item.id == relatedTo ||
+            _title(seriesKeyword(item.title)) != _title(seriesKeyword(keyword)),
+      );
+    }
+    final next = batch.cursor;
+    final hasMore =
+        page < 500 &&
+        batch.items.isNotEmpty &&
+        next != null &&
+        next.isNotEmpty &&
+        !catalogPages.any((p) => p.cursor == next);
+    final result = DiscoveryPage(
+      fresh,
+      page: page,
+      pages: hasMore ? page + 1 : page,
+      total: (catalogPages.lastOrNull?.total ?? 0) + fresh.length,
+      totalPagesKnown: false,
+      scope: '红果 App 搜索',
+      cursor: hasMore ? next : null,
+    );
+    catalogPages.add(result);
+    return result;
+  }
 }
 
 Future<http.Response> _boundedWebResponse(

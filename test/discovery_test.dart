@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:hongguo_studio/data/discovery_client.dart';
 import 'package:hongguo_studio/discovery_controller.dart';
+import 'package:hongguo_studio/domain/discovery.dart';
 
 http.Response pageResponse(String route, Map<String, dynamic> page) =>
     http.Response(
@@ -17,6 +18,68 @@ http.Response pageResponse(String route, Map<String, dynamic> page) =>
     );
 
 void main() {
+  test(
+    'SDK search follows cursors, stops on repeated pages and refreshes live',
+    () async {
+      var webCalls = 0;
+      final cursors = <String?>[];
+      final client = DiscoveryClient(
+        client: MockClient((_) async {
+          webCalls++;
+          return http.Response('Access Denied', 444);
+        }),
+        catalogSearch: (keyword, cursor, page) async {
+          cursors.add(cursor);
+          return DiscoveryPage([
+            const DramaSummary(id: '1', title: '网游之第一季'),
+            if (page > 1) const DramaSummary(id: '2', title: '网游之第二季'),
+          ], cursor: 'next-$page');
+        },
+      );
+      addTearDown(client.close);
+      final first = await client.search('网游之');
+      expect(first.items.single.id, '1');
+      final second = await client.search('网游之', page: 2);
+      expect(second.items.single.id, '2');
+      final end = await client.search('网游之', page: 3);
+      expect(end.page, 2);
+      expect(end.hasMore, isFalse);
+      expect(end.items.single.id, '2');
+      expect((await client.search('网游之', refresh: false)).items.single.id, '1');
+      expect(webCalls, 0);
+      await client.search('网游之');
+      expect(webCalls, 0);
+      expect(cursors, [null, 'next-1', 'next-2', null]);
+    },
+  );
+
+  test('a first-page SDK failure keeps subsequent pages on web', () async {
+    var attempts = 0;
+    final client = DiscoveryClient(
+      catalogSearch: (_, _, _) async {
+        attempts++;
+        throw StateError('unavailable');
+      },
+      client: MockClient((request) async {
+        final page = int.parse(request.url.queryParameters['page'] ?? '1');
+        return http.Response(
+          jsonEncode({
+            'pageNum': page,
+            'totalPages': 2,
+            'searchList': [
+              {'series_id': '$page', 'series_title': 'Drama $page'},
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(client.close);
+    expect((await client.search('Drama')).items.single.id, '1');
+    expect((await client.search('Drama', page: 2)).items.single.id, '2');
+    expect(attempts, 1);
+  });
+
   test(
     'temporary search gateway failure retries a live request once',
     () async {
