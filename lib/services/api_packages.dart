@@ -353,10 +353,14 @@ Future<ApiPackageDownload?> fetchStaticApiPackage(
   for (final url in urls.take(2)) {
     try {
       final json = await readApiFeed(client, url, timeout);
-      final digest = json['digest'] as String;
-      final bytes = base64Decode(json['body'] as String);
+      // Older clients and the existing VPS mirror still read the schema 2 envelope.
+      final envelope = json.containsKey('catalogPackage')
+          ? json['catalogPackage'] as Map<String, dynamic>
+          : json;
+      final digest = envelope['digest'] as String;
+      final bytes = base64Decode(envelope['body'] as String);
       final package = ApiPackages._verify(bytes, digest);
-      if (json['version'] != package.version) {
+      if (json['version'] != package.version || envelope['version'] != package.version) {
         throw const FormatException('API package feed version mismatch');
       }
       if (ApiPackage.compareVersions(package.version, currentVersion) <= 0) {

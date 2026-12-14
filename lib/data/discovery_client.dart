@@ -13,7 +13,12 @@ import '../services/api_packages.dart';
 import '../services/app_logs.dart';
 
 typedef CatalogSearch =
-    Future<DiscoveryPage> Function(String keyword, String? cursor, int page);
+    Future<DiscoveryPage> Function(
+      String keyword,
+      String? cursor,
+      int page,
+      int pageSize,
+    );
 
 /// Opening a result still loads the full episode list through HongguoClient.
 class DiscoveryClient {
@@ -22,14 +27,21 @@ class DiscoveryClient {
     this.appSearch,
     this.apiPackage,
     CatalogSearch? catalogSearch,
-    this.searchTimeout = const Duration(seconds: 15),
+    Future<List<DramaSummary>> Function(String)? catalogRecommendations,
+    this.searchTimeout,
   }) : _http = client ?? LoggedHttpClient(),
+       _catalogRecommendations =
+           catalogRecommendations ??
+           (client == null && OpenHongguoPlayback.isSupported
+               ? OpenHongguoPlayback.shared.recommendations
+               : null),
        _catalogSearch =
            catalogSearch ??
            (client == null && OpenHongguoPlayback.isSupported
                ? OpenHongguoPlayback.shared.search
                : null);
   final CatalogSearch? _catalogSearch;
+  final Future<List<DramaSummary>> Function(String)? _catalogRecommendations;
   final http.Client _http;
   AppSearchClient? appSearch;
   final ApiPackage Function()? apiPackage;
@@ -43,10 +55,9 @@ class DiscoveryClient {
     required int page,
   }) =>
       OpenHongguoPlayback.shared.discover(channel, cursor: cursor, page: page);
-  final Duration searchTimeout;
+  final Duration? searchTimeout;
   Future<void>? _searchReady;
   bool _appUnavailable = false;
-  final _searchBackends = <String, _SearchBackend>{};
 
   Future<bool> prepareSearchIdentity(Future<File> file) {
     final operation = file.then(loadSearchIdentity);
@@ -76,7 +87,7 @@ class DiscoveryClient {
     return true;
   }
 
-  Future<http.Response> _searchResponse(Uri uri) async {
+  Future<http.Response> _searchResponse(Uri uri, Duration timeout) async {
     for (var attempt = 0; attempt < 2; attempt++) {
       final abort = Completer<void>();
       try {
@@ -92,7 +103,7 @@ class DiscoveryClient {
         final response = await _http
             .send(request)
             .then(_boundedWebResponse)
-            .timeout(searchTimeout);
+            .timeout(timeout);
         if (attempt == 0 && {502, 503, 504}.contains(response.statusCode)) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
           continue;
@@ -142,7 +153,7 @@ class DiscoveryClient {
   Future<List<DramaSummary>>? _index;
   DateTime? _indexTime;
   final _searches = <String, List<DramaSummary>>{};
-  final _webSessions = <String, _WebSearchSession>{};
+  final _sessions = <String, _CatalogSession>{};
   final _details = <String, Future<Json?>>{};
 
   Future<List<DramaSummary>> _catalogue() async {
@@ -247,119 +258,72 @@ class DiscoveryClient {
     final key = '$keyword|${relatedTo ?? ''}|${expanded ? 'catalogue' : 'web'}';
     if (!expanded) {
       await _searchReady;
-      if (_searchBackends.length >= 16 && !_searchBackends.containsKey(key)) {
-        _searchBackends.remove(_searchBackends.keys.first);
+      if (page == 1 && refresh) _sessions.remove(key);
+      if (_sessions.length >= 16 && !_sessions.containsKey(key)) {
+        _sessions.remove(_sessions.keys.first);
       }
-      if (page == 1 && refresh) _searchBackends.remove(key);
-      final backend = _searchBackends.putIfAbsent(
-        key,
-        () => _SearchBackend(
-          _appUnavailable || relatedTo != null ? null : appSearch,
-        ),
-      );
-      final app = backend.app;
-      if (app != null) {
+      final session = _sessions.putIfAbsent(key, () => _CatalogSession(_rules));
+      final policy = session.rules.catalog;
+      final timeout = searchTimeout ?? policy.timeout;
+      final pinned = session.provider;
+      final sources = pinned == null ? policy.search : [pinned];
+      Object? failure;
+      for (final source in sources) {
+        if (!identical(_sessions[key], session)) throw StateError('搜索已被新请求替代');
         try {
-          return await app.search(keyword, page: page, refresh: refresh);
-        } catch (_) {
-          if (!identical(_searchBackends[key], backend) || page != 1) rethrow;
-          // Preserve the on-disk identity. An unavailable legacy source must not
-          // disable the new public search or change backend during pagination.
-          _appUnavailable = true;
-          backend.app = null;
-        }
-      }
-      if (page == 1 && refresh) _webSessions.remove(key);
-      if (_webSessions.length >= 16 && !_webSessions.containsKey(key)) {
-        _webSessions.remove(_webSessions.keys.first);
-      }
-      final session = _webSessions.putIfAbsent(
-        key,
-        () => _WebSearchSession(_rules),
-      );
-      final rules = session.rules;
-      final catalogSearch = _catalogSearch;
-      if (catalogSearch != null && session.pages.isEmpty) {
-        try {
-          final result = await session.catalogPage(
-            catalogSearch,
-            keyword,
-            page,
-            relatedTo,
-          );
-          if (!identical(_webSessions[key], session)) {
+          final DiscoveryPage result;
+          switch (source) {
+            case CatalogProvider.legacy:
+              final app = appSearch;
+              if (app == null ||
+                  relatedTo != null ||
+                  (_appUnavailable && pinned == null)) {
+                continue;
+              }
+              result = await app
+                  .search(keyword, page: page, refresh: refresh)
+                  .timeout(timeout);
+            case CatalogProvider.openhongguo:
+              final search = _catalogSearch;
+              if (search == null) continue;
+              result = await session.catalogPage(
+                search,
+                keyword,
+                page,
+                relatedTo,
+                timeout,
+              );
+            case CatalogProvider.web:
+              result = await _webSearch(
+                session,
+                key,
+                keyword,
+                page,
+                relatedTo,
+                timeout,
+              );
+          }
+          if (!identical(_sessions[key], session)) {
             throw StateError('搜索已被新请求替代');
           }
+          session.provider = source;
           return result;
-        } catch (_) {
-          if (page != 1 ||
-              session.catalogPages.isNotEmpty ||
-              !identical(_webSessions[key], session)) {
+        } catch (error) {
+          if (pinned != null ||
+              page != 1 ||
+              !identical(_sessions[key], session)) {
             rethrow;
           }
-          AppLogs.shared.add(LogLevel.warning, '搜索', '剧库搜索暂不可用，尝试官网搜索');
+          if (source == CatalogProvider.legacy) _appUnavailable = true;
+          failure = error;
+          AppLogs.shared.add(
+            LogLevel.warning,
+            '搜索',
+            '搜索来源暂不可用（${source.name}）',
+          );
         }
       }
-      final response = await _searchResponse(rules.searchUri(keyword, page));
-      if (response.statusCode == 403) {
-        throw StateError('搜索暂时需要来源验证，请稍后重试。');
-      }
-      if (response.statusCode != 200) {
-        throw StateError('搜索暂不可用（HTTP ${response.statusCode}），请重试。');
-      }
-      Json data;
-      try {
-        data = object(jsonDecode(utf8.decode(response.bodyBytes)));
-      } on FormatException {
-        throw const FormatException('搜索响应无效，请稍后重试。');
-      }
-      if (data[rules.search['items']] is! List ||
-          integer(data[rules.search['currentPage']]) != page ||
-          integer(data[rules.search['totalPages']]) < 0) {
-        throw const FormatException('搜索数据格式已变化，请稍后重试');
-      }
-      var rows = parseSummaries(
-        (data[rules.search['items']] as List)
-            .where(
-              (row) =>
-                  object(row)['video_data'] is Map ||
-                  object(row)['series_id'] != null,
-            )
-            .toList(),
-      );
-      if (!identical(_webSessions[key], session)) {
-        throw StateError('搜索已被新请求替代');
-      }
-      final preceding = {
-        for (final entry in session.pages.entries)
-          if (entry.key < page) ...entry.value,
-      };
-      final fresh = rows.where((row) => !preceding.contains(row.id)).toList();
-      if (rows.isNotEmpty && fresh.isEmpty) {
-        throw StateError('来源重复返回相同结果，请重新搜索。');
-      }
-      session.pages[page] = rows.map((row) => row.id).toSet();
-      rows = fresh;
-      if (relatedTo != null) {
-        rows = rows
-            .where(
-              (d) =>
-                  d.id != relatedTo &&
-                  _title(seriesKeyword(d.title)) ==
-                      _title(seriesKeyword(keyword)),
-            )
-            .toList();
-      }
-      // Preserve the source ranking. No catalogue scan or metric requests on
-      // this critical path; publish results as soon as this one request returns.
-      return DiscoveryPage(
-        rows,
-        page: page,
-        pages: integer(data[rules.search['totalPages']]).clamp(page, 500),
-        total: integer(data[rules.search['total']]),
-        sourceTotal: integer(data[rules.search['total']]),
-        scope: '红果官网搜索',
-      );
+      throw failure ?? StateError('当前没有可用的搜索来源');
     }
     var matches = _searches[key] ?? <DramaSummary>[];
     if (page == 1 || !_searches.containsKey(key)) {
@@ -419,6 +383,80 @@ class DiscoveryClient {
       pages: pages,
       total: matches.length,
       scope: '官网分类片库索引＋搜索首批补充 · 非全站完整索引',
+    );
+  }
+
+  Future<DiscoveryPage> _webSearch(
+    _CatalogSession session,
+    String key,
+    String keyword,
+    int page,
+    String? relatedTo,
+    Duration timeout,
+  ) async {
+    final rules = session.rules;
+    final response = await _searchResponse(
+      rules.searchUri(keyword, page),
+      timeout,
+    );
+    if (response.statusCode == 403) {
+      throw StateError('搜索暂时需要来源验证，请稍后重试。');
+    }
+    if (response.statusCode != 200) {
+      throw StateError('搜索暂不可用（HTTP ${response.statusCode}），请重试。');
+    }
+    Json data;
+    try {
+      data = object(jsonDecode(utf8.decode(response.bodyBytes)));
+    } on FormatException {
+      throw const FormatException('搜索响应无效，请稍后重试。');
+    }
+    if (data[rules.search['items']] is! List ||
+        integer(data[rules.search['currentPage']]) != page ||
+        integer(data[rules.search['totalPages']]) < 0) {
+      throw const FormatException('搜索数据格式已变化，请稍后重试');
+    }
+    var rows = parseSummaries(
+      (data[rules.search['items']] as List)
+          .where(
+            (row) =>
+                object(row)['video_data'] is Map ||
+                object(row)['series_id'] != null,
+          )
+          .toList(),
+    );
+    if (!identical(_sessions[key], session)) {
+      throw StateError('搜索已被新请求替代');
+    }
+    final preceding = {
+      for (final entry in session.pages.entries)
+        if (entry.key < page) ...entry.value,
+    };
+    final fresh = rows.where((row) => !preceding.contains(row.id)).toList();
+    if (rows.isNotEmpty && fresh.isEmpty) {
+      throw StateError('来源重复返回相同结果，请重新搜索。');
+    }
+    session.pages[page] = rows.map((row) => row.id).toSet();
+    rows = fresh;
+    if (relatedTo != null) {
+      rows = rows
+          .where(
+            (d) =>
+                d.id != relatedTo &&
+                _title(seriesKeyword(d.title)) ==
+                    _title(seriesKeyword(keyword)),
+          )
+          .toList();
+    }
+    // Preserve the source ranking. No catalogue scan or metric requests on
+    // this critical path; publish results as soon as this one request returns.
+    return DiscoveryPage(
+      rows,
+      page: page,
+      pages: integer(data[rules.search['totalPages']]).clamp(page, 500),
+      total: integer(data[rules.search['total']]),
+      sourceTotal: integer(data[rules.search['total']]),
+      scope: '红果官网搜索',
     );
   }
 
@@ -494,6 +532,41 @@ class DiscoveryClient {
       throw const FormatException('剧集 ID 无效');
     }
     final rules = _rules;
+    final timeout = searchTimeout ?? rules.catalog.timeout;
+    Object? failure;
+    var receivedEmpty = false;
+    for (final provider in rules.catalog.recommendations) {
+      try {
+        final List<DramaSummary> items;
+        if (provider == CatalogProvider.openhongguo) {
+          final load = _catalogRecommendations;
+          if (load == null) continue;
+          items = await load(id).timeout(timeout);
+        } else {
+          items = await _webRecommendations(id, rules, timeout);
+        }
+        final seen = {id};
+        final fresh = items.where((row) => seen.add(row.id)).toList();
+        if (fresh.isNotEmpty) return fresh;
+        receivedEmpty = true;
+      } catch (error) {
+        failure = error;
+        AppLogs.shared.add(
+          LogLevel.warning,
+          '推荐',
+          '相关推荐暂不可用（${provider.name}）',
+        );
+      }
+    }
+    if (receivedEmpty) return [];
+    throw failure ?? StateError('当前没有可用的推荐来源');
+  }
+
+  Future<List<DramaSummary>> _webRecommendations(
+    String id,
+    ApiPackage rules,
+    Duration timeout,
+  ) async {
     final abort = Completer<void>();
     final request =
         http.AbortableRequest(
@@ -511,7 +584,7 @@ class DiscoveryClient {
       response = await _http
           .send(request)
           .then(_boundedWebResponse)
-          .timeout(searchTimeout);
+          .timeout(timeout);
     } finally {
       abort.complete();
     }
@@ -591,8 +664,9 @@ class DiscoveryClient {
 String _title(String value) =>
     value.toLowerCase().replaceAll(RegExp(r'[\s：:，,。.!！?？·《》、（）()\-]'), '');
 
-class _WebSearchSession {
-  _WebSearchSession(this.rules);
+class _CatalogSession {
+  _CatalogSession(this.rules);
+  CatalogProvider? provider;
   final ApiPackage rules;
   final pages = <int, Set<String>>{};
   final catalogPages = <DiscoveryPage>[];
@@ -602,13 +676,19 @@ class _WebSearchSession {
     String keyword,
     int page,
     String? relatedTo,
+    Duration timeout,
   ) async {
     if (page <= catalogPages.length) return catalogPages[page - 1];
     final cursor = catalogPages.lastOrNull?.cursor;
     if (page != catalogPages.length + 1 || (page > 1 && cursor == null)) {
       throw StateError('搜索已过期，请重新搜索');
     }
-    final batch = await search(keyword, cursor, page);
+    final batch = await search(
+      keyword,
+      cursor,
+      page,
+      rules.catalog.pageSize,
+    ).timeout(timeout);
     if (page <= catalogPages.length) return catalogPages[page - 1];
     final ids = {
       for (final previous in catalogPages)
@@ -677,11 +757,6 @@ bool needsCoverLookup(String address) {
   if (address.isEmpty) return true;
   final path = Uri.tryParse(address)?.path.toLowerCase() ?? '';
   return path.endsWith('.heic') || path.endsWith('.heif');
-}
-
-class _SearchBackend {
-  _SearchBackend(this.app);
-  AppSearchClient? app;
 }
 
 Json routerPage(String html, String prefix) {

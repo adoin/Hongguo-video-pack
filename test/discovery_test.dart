@@ -28,7 +28,7 @@ void main() {
           webCalls++;
           return http.Response('Access Denied', 444);
         }),
-        catalogSearch: (keyword, cursor, page) async {
+        catalogSearch: (keyword, cursor, page, size) async {
           cursors.add(cursor);
           return DiscoveryPage([
             const DramaSummary(id: '1', title: '网游之第一季'),
@@ -56,7 +56,7 @@ void main() {
   test('a first-page SDK failure keeps subsequent pages on web', () async {
     var attempts = 0;
     final client = DiscoveryClient(
-      catalogSearch: (_, _, _) async {
+      catalogSearch: (_, _, _, _) async {
         attempts++;
         throw StateError('unavailable');
       },

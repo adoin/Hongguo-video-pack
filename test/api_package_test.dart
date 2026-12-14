@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hongguo_studio/data/api_package.dart';
 import 'package:hongguo_studio/data/discovery_client.dart';
+import 'package:hongguo_studio/domain/discovery.dart';
 import 'package:hongguo_studio/data/v5_playback_signer.dart';
 import 'package:hongguo_studio/services/api_packages.dart';
 import 'package:http/http.dart' as http;
@@ -39,6 +40,90 @@ ApiPackageDownload download(String version, {String? digest}) {
 }
 
 void main() {
+  Map<String, dynamic> policyPackage() => {
+    ...jsonDecode(utf8.decode(packageBytes('2.1.0'))) as Map<String, dynamic>,
+    'schema': 4,
+    'theater': {'channel': '鎵惧墽'},
+    'catalog': {
+      'search': ['openhongguo'],
+      'recommendations': ['openhongguo', 'web'],
+      'timeoutSeconds': 10,
+      'pageSize': 12,
+    },
+  };
+
+  ApiPackage decodeRules(Map<String, dynamic> rules) =>
+      ApiPackage.decode(Uint8List.fromList(utf8.encode(jsonEncode(rules))));
+
+  test('catalog policy is bounded and pinned through pagination', () async {
+    final rules = policyPackage();
+    var current = decodeRules(rules);
+    final client = DiscoveryClient(
+      apiPackage: () => current,
+      client: MockClient((_) async => http.Response('', 403)),
+      catalogSearch: (_, cursor, page, size) async {
+        expect(size, 12);
+        return DiscoveryPage([
+          DramaSummary(id: '$page', title: 'Drama $page'),
+        ], cursor: 'next$page');
+      },
+      catalogRecommendations: (_) async => const [
+        DramaSummary(id: '1', title: 'Current'),
+        DramaSummary(id: '2', title: 'Other'),
+        DramaSummary(id: '2', title: 'Other'),
+      ],
+    );
+    addTearDown(client.close);
+    expect((await client.recommendations('1')).single.id, '2');
+    await client.search('Drama');
+    rules['catalog']['search'] = ['web'];
+    current = decodeRules(rules);
+    expect((await client.search('Drama', page: 2)).items.single.id, '2');
+    await expectLater(client.search('Drama'), throwsStateError);
+    for (final bad in [
+      [],
+      ['web', 'web'],
+      ['unknown'],
+    ]) {
+      rules['catalog']['search'] = bad;
+      expect(() => decodeRules(rules), throwsFormatException);
+    }
+    rules['catalog']['search'] = ['web'];
+    rules['catalog']['pageSize'] = 51;
+    expect(() => decodeRules(rules), throwsFormatException);
+  });
+
+  test(
+    'dual feed selects verified catalog package and falls back on corruption',
+    () async {
+      final old = packageBytes('2.1.0');
+      final current = utf8.encode(jsonEncode(policyPackage()));
+      Map<String, dynamic> feed(List<int> bytes) => {
+        'version': '2.1.0',
+        'digest': 'sha256:${sha256.convert(bytes)}',
+        'body': base64Encode(bytes),
+      };
+      final source = MockClient(
+        (request) async => http.Response(
+          jsonEncode({
+            ...feed(old),
+            'catalogPackage': {
+              ...feed(current),
+              if (request.url.host == 'first.example') 'digest': 'bad',
+            },
+          }),
+          200,
+        ),
+      );
+      addTearDown(source.close);
+      final result = await fetchStaticApiPackage(source, [
+        'https://first.example/feed.json',
+        'https://second.example/feed.json',
+      ], '1.1.1');
+      expect(ApiPackage.decode(result!.bytes).catalog.pageSize, 12);
+    },
+  );
+
   test(
     'invalid primary feed falls back to the second fixed HTTPS host',
     () async {
@@ -96,7 +181,7 @@ void main() {
         apiPackage: () => rules,
         client: MockClient((request) async {
           expect(request.url.path, '/api/search/v2');
-          expect(request.url.queryParameters['q'], '閲嶇敓');
+          expect(request.url.queryParameters['q'], '重生');
           expect(request.followRedirects, false);
           return http.Response(
             jsonEncode({
@@ -110,7 +195,7 @@ void main() {
         }),
       );
       addTearDown(client.close);
-      final result = await client.search('閲嶇敓');
+      final result = await client.search('重生');
       expect(result.page, 1);
       expect(result.total, 0);
     },
@@ -179,10 +264,10 @@ void main() {
         }),
       );
       addTearDown(discovery.close);
-      await discovery.search('閲嶇敓');
+      await discovery.search('重生');
       rules = ApiPackage.decode(packageBytes('1.0.1', path: '/api/search/v3'));
-      await discovery.search('閲嶇敓', page: 2);
-      await discovery.search('閲嶇敓');
+      await discovery.search('重生', page: 2);
+      await discovery.search('重生');
       expect(paths, ['/api/search/v2', '/api/search/v2', '/api/search/v3']);
     },
   );
@@ -267,7 +352,7 @@ void main() {
       await store.refresh();
       expect(store.current.version, '1.4.0');
       expect(store.resolver!.version, '1.2.0');
-      expect(store.resolverLabel, '杩滅▼ 1.2.0');
+      expect(store.resolverLabel, '远程 1.2.0');
 
       failRemote = true;
       await store.refresh();
@@ -389,7 +474,7 @@ Uint8List resolverPackage(
       'search': ApiPackage.bundled.search,
       'recommendations': ApiPackage.bundled.recommendations,
       'playback': ['openhongguo'],
-      'theater': {'channel': '鎵惧墽'},
+      'theater': {'channel': '找剧'},
       'resolver': {
         'schema': 1,
         'version': version,

@@ -108,14 +108,37 @@ final class OpenHongguoPlayback {
     required int page,
   }) => _catalog(channel, cursor, page, search: false);
 
-  Future<DiscoveryPage> search(String keyword, String? cursor, int page) =>
-      _catalog(keyword, cursor, page, search: true);
+  Future<DiscoveryPage> search(
+    String keyword,
+    String? cursor,
+    int page,
+    int pageSize,
+  ) => _catalog(keyword, cursor, page, search: true, pageSize: pageSize);
+
+  Future<List<DramaSummary>> recommendations(String seriesId) async {
+    Map<String, dynamic> feed;
+    if (Platform.isAndroid) {
+      final sdk = await _androidSdk();
+      feed = (await sdk.seriesRecommend(seriesId)).toJson();
+    } else if (Platform.isWindows) {
+      final response = await _windowsCall(
+        (profile) => ['recommend', profile, seriesId, ''],
+      );
+      final value = response['feed'];
+      if (value is! Map<String, dynamic>) throw StateError('相关剧集暂不可用');
+      feed = value;
+    } else {
+      throw UnsupportedError('当前平台不支持相关推荐');
+    }
+    return parseTheaterFeed(feed, page: 1).items;
+  }
 
   Future<DiscoveryPage> _catalog(
     String query,
     String? cursor,
     int page, {
     required bool search,
+    int? pageSize,
   }) async {
     final label = search ? '搜索' : '剧场';
     if (cursor != null && cursor.length > 4096) {
@@ -128,7 +151,7 @@ final class OpenHongguoPlayback {
         final result = search
             ? await client.search(
                 query,
-                ohg.SearchOptions(cursor: cursor ?? ''),
+                ohg.SearchOptions(cursor: cursor ?? '', pageSize: pageSize),
               )
             : await client.discover(
                 ohg.DiscoverOptions(channel: query, cursor: cursor ?? ''),
@@ -150,6 +173,7 @@ final class OpenHongguoPlayback {
           profile,
           query,
           cursor ?? '',
+          if (search) '$pageSize',
         ],
       );
       final value = response['feed'];

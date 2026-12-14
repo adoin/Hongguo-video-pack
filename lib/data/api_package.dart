@@ -5,6 +5,74 @@ import 'package:crypto/crypto.dart';
 
 enum PlaybackProvider { openhongguo, legacy }
 
+enum CatalogProvider { legacy, openhongguo, web }
+
+final class CatalogPolicy {
+  const CatalogPolicy({
+    this.search = const [
+      CatalogProvider.legacy,
+      CatalogProvider.openhongguo,
+      CatalogProvider.web,
+    ],
+    this.recommendations = const [
+      CatalogProvider.openhongguo,
+      CatalogProvider.web,
+    ],
+    this.timeout = const Duration(seconds: 15),
+    this.pageSize = 20,
+  });
+
+  final List<CatalogProvider> search, recommendations;
+  final Duration timeout;
+  final int pageSize;
+
+  factory CatalogPolicy.decode(Object? raw) {
+    final data = ApiPackage._section(raw, {
+      'search',
+      'recommendations',
+      'timeoutSeconds',
+      'pageSize',
+    });
+    List<CatalogProvider> providers(String name) {
+      final list = data[name];
+      if (list is! List || list.isEmpty) {
+        throw const FormatException('Missing catalog providers');
+      }
+      final result = <CatalogProvider>[];
+      for (final item in list) {
+        final source = switch (item) {
+          'legacy' when name == 'search' => CatalogProvider.legacy,
+          'openhongguo' => CatalogProvider.openhongguo,
+          'web' => CatalogProvider.web,
+          _ => throw const FormatException('Invalid catalog provider'),
+        };
+        if (result.contains(source)) {
+          throw const FormatException('Duplicate catalog provider');
+        }
+        result.add(source);
+      }
+      return List.unmodifiable(result);
+    }
+
+    final seconds = data['timeoutSeconds'];
+    final size = data['pageSize'];
+    if (seconds is! int ||
+        seconds < 3 ||
+        seconds > 30 ||
+        size is! int ||
+        size < 1 ||
+        size > 50) {
+      throw const FormatException('Invalid catalog limits');
+    }
+    return CatalogPolicy(
+      search: providers('search'),
+      recommendations: providers('recommendations'),
+      timeout: Duration(seconds: seconds),
+      pageSize: size,
+    );
+  }
+}
+
 /// Versioned playback-constant document carried inside an API package.
 ///
 /// The bytes are the canonical `playback-v5-constants.json` payload. The
@@ -74,6 +142,7 @@ final class ApiPackage {
     this.playback,
     this.theaterChannel,
     this.resolver,
+    this.catalog,
   );
 
   /// Room for a schema 3 document: rule fields plus the base64 constants.
@@ -90,6 +159,7 @@ final class ApiPackage {
   final List<PlaybackProvider> playback;
   final String theaterChannel;
   final ResolverMaterial? resolver;
+  final CatalogPolicy catalog;
   static const theaterChannels = {'找剧', '首页真人剧', '首页漫剧'};
 
   static final bundled = ApiPackage._(
@@ -112,6 +182,7 @@ final class ApiPackage {
     const [PlaybackProvider.openhongguo],
     '找剧',
     null,
+    const CatalogPolicy(),
   );
 
   factory ApiPackage.decode(Uint8List bytes) {
@@ -126,12 +197,13 @@ final class ApiPackage {
       'search',
       'recommendations',
       'playback',
-      if (schema == 2 || schema == 3) 'theater',
+      if (schema != 1) 'theater',
       if (schema == 3) 'resolver',
+      if (schema == 4) 'catalog',
     });
     final version = data['version'];
     if (data['schema'] is! int ||
-        (schema != 1 && schema != 2 && schema != 3) ||
+        !const {1, 2, 3, 4}.contains(schema) ||
         version is! String ||
         !_version.hasMatch(version)) {
       throw const FormatException('Unsupported API package version');
@@ -196,6 +268,9 @@ final class ApiPackage {
       List.unmodifiable(playback),
       channel,
       resolver,
+      schema == 4
+          ? CatalogPolicy.decode(data['catalog'])
+          : const CatalogPolicy(),
     );
   }
 
