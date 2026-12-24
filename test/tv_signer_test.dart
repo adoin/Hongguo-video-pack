@@ -225,6 +225,99 @@ void main() {
       expect(dart.headers, node['headers'], reason: testCase['name'] as String);
     }
   });
+
+  test('MyDouyin signKeys match the Node signer for fixed inputs', () async {
+    const values = {
+      'device_platform': 'android',
+      'os': 'android',
+      'ssmix': 'a',
+      'cdid': '11111111-2222-4333-8444-555555555555',
+      'channel': 'xiaomi_8662_64',
+      'aid': '8662',
+      'app_name': 'novelread',
+      'version_code': '74332',
+      'version_name': '7.4.3.32',
+      'manifest_version_code': '74332',
+      'update_version_code': '74332',
+      'resolution': '1200*2670',
+      'dpi': '460',
+      'device_type': '23127PN0CC',
+      'device_brand': 'Xiaomi',
+      'language': 'zh',
+      'os_api': '34',
+      'os_version': '14',
+      'ac': 'wifi',
+      'host_abi': 'arm64-v8a',
+      'dragon_device_type': 'phone',
+      'pv_player': '74332',
+      'compliance_status': '0',
+      'need_personal_recommend': '1',
+      'player_so_load': '1',
+      'is_android_pad_screen': '0',
+      'iid': '2000000000000002',
+      'device_id': '1000000000000001',
+    };
+    const keys = [
+      'device_platform',
+      'os',
+      'ssmix',
+      '_rticket',
+      'cdid',
+      'channel',
+      'aid',
+      'app_name',
+      'version_code',
+      'version_name',
+      'manifest_version_code',
+      'update_version_code',
+      'resolution',
+      'dpi',
+      'device_type',
+      'device_brand',
+      'language',
+      'os_api',
+      'os_version',
+      'ac',
+      'host_abi',
+      'dragon_device_type',
+      'pv_player',
+      'compliance_status',
+      'need_personal_recommend',
+      'player_so_load',
+      'is_android_pad_screen',
+      'iid',
+      'device_id',
+    ];
+    final body = List<int>.generate(180, (i) => i & 255);
+    const words = [0x91111111, 0xa2222222, 0xb0000000, 0x0000007f];
+    final dart = signer.signFixed(
+      values: values,
+      body: body,
+      stamp: 1800000000456,
+      keys: keys,
+      words: words,
+      nonce: 'synthetic-nonce',
+      started: 1800000000000,
+      mydouyin: true,
+      launch: 110,
+      pid: 11001,
+      ppid: 640,
+      counter: 33,
+    );
+    final node = await _nodeFixed(
+      values: values,
+      body: body,
+      stamp: 1800000000456,
+      keys: keys,
+      words: words,
+      official: false,
+      mydouyin: true,
+      ppid: 640,
+      counter: 33,
+    );
+    expect(dart.query, node['query']);
+    expect(dart.headers, node['headers']);
+  });
 }
 
 Future<Map<String, dynamic>> _nodeFixed({
@@ -234,6 +327,9 @@ Future<Map<String, dynamic>> _nodeFixed({
   required List<String>? keys,
   required List<int> words,
   required bool official,
+  bool mydouyin = false,
+  int? ppid,
+  int? counter,
 }) async {
   final process = await Process.start('node', [
     'assets/protocol/v5/tv_worker.cjs',
@@ -249,12 +345,15 @@ Future<Map<String, dynamic>> _nodeFixed({
         'stamp': stamp,
         'keys': ?keys,
         'official': official,
+        'mydouyin': mydouyin,
         'words': words,
         'nonce': 'synthetic-nonce',
         'started': 1800000000000,
         'now': 1800000001111,
         'launch': 110,
         'pid': 11001,
+        'ppid': ppid,
+        'counter': counter,
       }),
     ),
   );

@@ -6,7 +6,7 @@
 
 同一 feed 的 schema 3 可以附带 v5 签名常量。常量 feed 发布在 `resolver-data` 分支，规则版本固定为 `0.0.0`，因此不会盖过红葡萄 API 包。远程文档只含数据，不执行脚本。校验、缓存和回退见 [架构说明](../../docs/architecture.md)。
 
-核对日期：2026-12-09（Asia/Shanghai）。生产取流改为本机访客注册加 v5 播放模型，见 [电视端解析路径](tv-resolver.md)。旧 `video_detail` POST 与 video-tab GET 在本次无缓存请求中仍为空正文，只作回退。规则包不承载签名代码。各页历史成功只代表对应日期。
+核对日期：2026-12-24（Asia/Shanghai）。生产取流仍是本机访客注册加 v5 播放模型，见 [电视端解析路径](tv-resolver.md)。预加载目录、旧 `video_detail` POST、旧 v5 `sign` 播放模型和 video-tab GET 在本次无缓存请求中为空正文。当前完整目录走注册身份的 player 目录，播放模型走 `signKeysMyDouyin`。规则包不承载签名代码。各页历史成功只代表对应日期。
 
 | 文档 | 内容 |
 |---|---|
@@ -17,7 +17,7 @@
 | [独立 v5 实现](v5-independent.md) | 安装状态、签名字节绑定、材料与算法验证边界、当前发布门槛 |
 | [其他观测及参考程序](observed-and-reference.md) | 本次其他抓包路径、guoguo-juku、MiniReel、livingroom、注册实验 |
 | [内置播放与拼接衔接](playback.md) | 完整分集、实际画质、解密播放、状态隔离及任务入口 |
-| [电视端解析路径](tv-resolver.md) | 2026-12-09 起的分集目录、v5 播放模型和回退边界 |
+| [电视端解析路径](tv-resolver.md) | 2026-12-24 起的分集目录、MyDouyin 兼容 v5 播放模型和回退边界 |
 
 状态定义：
 

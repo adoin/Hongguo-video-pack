@@ -17,6 +17,10 @@ var started = Date.now(),
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
+var processLaunch = 100 + (crypto.randomBytes(4).readUInt32LE(0) % 21);
+var processPID = 3000 + (crypto.randomBytes(4).readUInt32LE(0) % 25000);
+var processPPID = 500 + (crypto.randomBytes(4).readUInt32LE(0) % 700);
+var processCounter = 20 + (crypto.randomBytes(4).readUInt32LE(0) % 100);
 function le32(n) {
   var b = Buffer.alloc(4);
   b.writeUInt32LE(n >>> 0, 0);
@@ -106,6 +110,19 @@ function blob(out, tag, value) {
 }
 function text(out, tag, value) {
   blob(out, tag, Buffer.from(value));
+}
+function empty(out, tag) {
+  varint(out, tag * 8 + 2);
+  out.push(0);
+}
+function float32(out, tag, value) {
+  var bytes = new Float32Array([value]);
+  var raw = new Uint8Array(bytes.buffer);
+  varint(out, tag * 8 + 5);
+  for (var i = 0; i < 4; i++) out.push(raw[i]);
+}
+function f32(value) {
+  return new Float32Array([value])[0];
 }
 function proto(values, ts, nonce, q, hash, process) {
   var device = [],
@@ -203,6 +220,62 @@ function officialProto(values, ts, nonce, q, hash, process) {
   text(p, 24, '{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}');
   return Buffer.from(p);
 }
+// MyDouyin hgsign V5 profile (margbug01/MyDouyin
+// fe6d00e4c8d74cb9c3afd9e1d2a5671d719e8d56, Apache-2.0) builds the
+// real-device v04.10.03 Medusa envelope. Device statistics are stable
+// pseudorandom values derived from device_id; keep this separate from the
+// earlier OOIUa profile because their message layouts and branch selection differ.
+function myDouyinDevice(values, process, nowMillis) {
+  var digest = crypto.createHash('sha256')
+    .update(Buffer.from('medusa-device\x00' + values.device_id))
+    .digest();
+  function pick(i, n) { return digest.readUInt32LE(i * 4) % n; }
+  var storage = f32([106.83, 108.57, 229.36, 233.91, 487.62][pick(0, 5)] + f32(pick(1, 400) / 1000));
+  var memory = f32([5.37, 7.42, 11.18, 15.07][pick(2, 4)] + f32(pick(3, 90) / 1000));
+  var install = 1795440816000 - 86400000 - pick(4, 20 * 86400000);
+  var device = [];
+  sint(device, 1, 1); text(device, 3, '8662'); text(device, 4, values.device_id);
+  text(device, 5, '!notset!'); text(device, 6, '!noperm!');
+  sint(device, 7, -888888); sint(device, 8, -888888); sint(device, 9, 2); sint(device, 10, -888888);
+  text(device, 11, '!notset!'); text(device, 12, 'Asia/Shanghai,8'); text(device, 13, 'zh_CN');
+  sint(device, 14, 8);
+  float32(device, 16, storage);
+  float32(device, 17, f32(storage * f32(0.25 + f32(pick(5, 500) / 1000))));
+  float32(device, 18, memory);
+  float32(device, 19, f32(0.35 + f32(pick(6, 900) / 1000)));
+  float32(device, 20, f32(storage * 2));
+  float32(device, 21, f32(f32(storage * f32(0.25 + f32(pick(5, 500) / 1000))) * 2));
+  text(device, 22, values.os_version); sint(device, 23, 60); sint(device, 24, 10);
+  sint(device, 25, install); sint(device, 26, process.started + 540);
+  sint(device, 27, install); sint(device, 28, nowMillis); sint(device, 29, 1);
+  text(device, 30, values.device_type); text(device, 31, values.device_brand);
+  text(device, 32, '!notset!'); text(device, 33, '!notset!'); text(device, 34, '!notset!');
+  text(device, 35, values.device_brand); text(device, 36, '!notset!');
+  sint(device, 38, 3); sint(device, 40, process.started);
+  return Buffer.from(device);
+}
+function myDouyinProto(values, ts, nonce, q, hash, process) {
+  var device = myDouyinDevice(values, process, ts * 1000 + (nonce % 1000));
+  var env = [];
+  var uptime = ts - Math.floor(process.started / 1000);
+  if (uptime < 1) uptime = 1;
+  sint(env, 1, uptime); text(env, 6, 'v04.10.03.04-bugfix');
+  sint(env, 7, process.pid); text(env, 8, values.channel); blob(env, 12, device);
+  empty(env, 13); text(env, 14, values.version_name); sint(env, 15, process.ppid);
+  sint(env, 18, ts + 766353820); sint(env, 19, ts + 16); sint(env, 20, ts - 1072050540);
+  var counters = [];
+  sint(counters, 1, ++process.counter); sint(counters, 2, 5);
+  sint(counters, 3, 694367); sint(counters, 5, 694367);
+  var p = [];
+  blob(p, 1, MAGIC); sint(p, 2, 5); sint(p, 3, nonce & 0x7fffffff);
+  text(p, 4, '8662'); text(p, 5, values.device_id); text(p, 6, '646637794');
+  text(p, 7, values.version_name); text(p, 8, 'v04.10.03-ml-android');
+  sint(p, 9, 0x040a0300); blob(p, 10, Buffer.alloc(8)); sint(p, 12, ts);
+  blob(p, 13, hash); blob(p, 14, q.slice(0, 6)); blob(p, 15, counters);
+  sint(p, 17, ts); text(p, 20, 'none'); sint(p, 21, 369); blob(p, 23, env);
+  text(p, 24, '{"cmr":16777216,"cmr2":16777216,"un_h":2398682137,"vpn":0,"sts":27,"kd":0,"fkd":1963693275,"pd":1442983616,"lp":"2|520830913092|521433182354|2078052786776|1081701896","fl":"0|0|2523408538|2586339478|997724116|0|0|0|0|606600138","dyn":"","do":0,"tk":true}');
+  return Buffer.from(p);
+}
 function medusa(values, ts, q, m, n, process, official, profile) {
   var hash = f13(q, m, ts),
     message = profile ? profile.message(values, ts, n[0], q, hash, process) : (official ? officialProto : proto)(values, ts, n[0], q, hash, process);
@@ -247,7 +320,7 @@ function tune(values, body, stamp) {
     '_rticket'
   ]);
 }
-function tuneKeys(values, body, stamp, keys, official) {
+function tuneKeys(values, body, stamp, keys, official, preserveStar) {
   for (var offset = 0; offset < 1024; offset++) {
     var query = keys
       .map(function (key) {
@@ -256,7 +329,7 @@ function tuneKeys(values, body, stamp, keys, official) {
           key +
           '=' +
           // Android URLEncoder keeps '*' literal; its exact query is signed.
-          encodeURIComponent(value).replace(official ? /[!'()]/g : /[!'()*]/g, function (c) {
+          encodeURIComponent(value).replace(official || preserveStar ? /[!'()]/g : /[!'()*]/g, function (c) {
             return '%' + c.charCodeAt(0).toString(16).toUpperCase();
           })
         );
@@ -328,6 +401,25 @@ function signOfficial(values, body, stamp) {
   var headers = { 'X-Khronos': String(ts), 'X-Helios': helios(ts, n[3]),
     'X-Medusa': medusa(values, ts, tuned.q, tuned.m, n, process, true) };
   if (body.length) headers['X-SS-STUB'] = tuned.m.toString('hex').toUpperCase();
+  return { query: tuned.query, headers: headers };
+}
+function signKeysMyDouyin(values, body, stamp, keys) {
+  var tuned = tuneKeys(values, body, stamp, keys, false, true), ts = Math.floor(stamp / 1000) >>> 0;
+  var n = [0, 0, 0, 0].map(function () {
+    return crypto.randomBytes(4).readUInt32LE(0);
+  });
+  var process = { nonce: processNonce, started: started, launch: processLaunch,
+    pid: processPID, ppid: processPPID, counter: processCounter };
+  var profile = { key: KEY, magic: MAGIC, flags: Buffer.alloc(8), message: myDouyinProto };
+  var headers = {
+    'X-Khronos': String(ts),
+    'X-Helios': helios(ts, n[3]),
+    'X-Medusa': medusa(values, ts, tuned.q, tuned.m,
+      [n[0] & 0x7fffffff, n[1] & 0x7fffffff, n[2] & 0x7fffffff, n[3]], process, false, profile),
+    'X-SS-STUB': tuned.m.toString('hex').toUpperCase()
+  };
+  if (body.length) headers['X-SS-STUB'] = md5(body).toString('hex').toUpperCase();
+  processCounter = process.counter;
   return { query: tuned.query, headers: headers };
 }
 function pair(lo, hi) {
@@ -411,4 +503,4 @@ function xmxor(data, key) {
   return out;
 }
 
-module.exports = { sign: sign, signKeys: signKeys, signOfficial: signOfficial, tune: tune, tuneKeys: tuneKeys, f13: f13, medusa: medusa, helios: helios };
+module.exports = { sign: sign, signKeys: signKeys, signOfficial: signOfficial, signKeysMyDouyin: signKeysMyDouyin, tune: tune, tuneKeys: tuneKeys, f13: f13, medusa: medusa, helios: helios, myDouyinProto: myDouyinProto };

@@ -33,7 +33,20 @@ const catalogHosts = [
 ];
 
 const _detailPath = '/novel/player/multi_video_detail/preload/v1';
+const _directoryPlayerPath = '/novel/player/multi_video_detail/player/v1';
 const _playerPath = '/novel/player/multi_video_model/player/v1';
+const _myDouyinUa =
+    'com.phoenix.read/74332 (Linux; U; Android 14; zh_CN; 23127PN0CC; Build/UKQ1.230804.001; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)';
+const _directoryUa =
+    'com.phoenix.read/73932 (Linux; U; Android 14; zh_CN; 23127PN0CC; Build/UKQ1.230804.001; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)';
+
+typedef CatalogIdentity = ({
+  String deviceId,
+  String installId,
+  String cdid,
+  String openudid,
+  String source,
+});
 const _registerHosts = [
   'log5-applog-lf.fqnovel.com',
   'log5-applog.fqnovel.com',
@@ -54,9 +67,7 @@ class CatalogSession {
 
   Future<Drama> fetchDrama(
     String seriesId, {
-    Future<({String deviceId, String installId, String cdid, String source})>
-    Function()?
-    registered,
+    Future<CatalogIdentity> Function()? registered,
   }) async {
     if (!RegExp(r'^[1-9]\d{0,31}$').hasMatch(seriesId)) {
       throw const FormatException('剧集 ID 无效');
@@ -85,20 +96,11 @@ class CatalogSession {
     }
     final load = registered;
     if (load != null) {
-      trace.add('一次性身份没有完整目录，再用本机注册身份试主站');
+      trace.add('一次性身份没有完整目录，改用本机注册身份读取 player 目录');
       try {
         final identity = await load();
         trace.add('设备注册结果=${identity.source}');
-        final values = _oneShotQuery();
-        values['device_id'] = identity.deviceId;
-        values['iid'] = identity.installId;
-        values['cdid'] = identity.cdid;
-        final drama = await _preload(
-          catalogHosts.first,
-          seriesId,
-          body,
-          values,
-        );
+        final drama = await _playerDirectory(seriesId, identity);
         if (drama != null) return drama;
       } catch (error) {
         trace.add('设备注册未完成：${_safeError(error)}');
@@ -136,31 +138,27 @@ class CatalogSession {
     Object? last;
     for (final host in catalogHosts.take(2)) {
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final signed = signer.sign(
-        {
-          'aid': '8662',
-          'app_name': 'novelread',
-          'version_code': '74332',
-          'version_name': '7.4.3.32',
-          'manifest_version_code': '74332',
-          'channel': 'vivo_8662_64',
-          'device_platform': 'android',
-          'device_type': 'PGT-AN10',
-          'os_version': '12',
-          'update_version_code': '74332',
-          'iid': installId,
-          'cdid': cdid,
-          'device_id': deviceId,
-        },
+      final values = _myDouyinPlaybackQuery(
+        deviceId: deviceId,
+        installId: installId,
+        cdid: cdid,
+      );
+      final signed = signer.signKeysMyDouyin(
+        values,
         gzipBody,
         stamp,
+        _myDouyinPlaybackKeys,
       );
-      final result = await _post(host, _playerPath, signed, gzipBody, const {
-        'User-Agent':
-            'com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)',
-        'Accept': 'application/json',
+      final result = await _post(host, _playerPath, signed, gzipBody, {
+        'User-Agent': _myDouyinUa,
+        'Accept': 'application/json; charset=utf-8,application/x-protobuf',
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Encoding': 'gzip',
+        'X-SS-DP': '8662',
+        'Lc': '101',
+        'X-XS-From-Web': '0',
+        'X-Reading-Request':
+            '$stamp-${Random.secure().nextInt(1 << 31)}',
       }, '播放');
       if (result.error != null ||
           result.status != 200 ||
@@ -200,9 +198,8 @@ class CatalogSession {
     );
   }
 
-  Future<({String deviceId, String installId, String cdid})> register({
-    String source = '新注册',
-  }) async {
+  Future<({String deviceId, String installId, String cdid, String openudid})>
+  register({String source = '新注册'}) async {
     Object? last;
     for (final host in _registerHosts) {
       try {
@@ -215,6 +212,86 @@ class CatalogSession {
       }
     }
     throw StateError('设备注册失败：${_safeError(last)}');
+  }
+
+  Future<Drama?> _playerDirectory(
+    String seriesId,
+    CatalogIdentity identity,
+  ) async {
+    final body = utf8.encode(
+      jsonEncode({
+        'biz_param': {
+          'detail_page_version': 0,
+          'need_all_video_definition': false,
+          'need_mp4_align': false,
+          'source': 7,
+          'use_os_player': false,
+          'use_server_dns': false,
+        },
+        'dr_scene': 'player',
+        'series_id': seriesId,
+      }),
+    );
+    var stamp = DateTime.now().millisecondsSinceEpoch;
+    stamp = (stamp ~/ 1000) * 1000;
+    final values = _directoryQuery(identity);
+    V5Signed? signed;
+    var ticket = 0;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      values['ts'] = '${stamp ~/ 1000}';
+      signed = signer.signKeysMyDouyin(
+        values,
+        body,
+        stamp,
+        _directoryQueryKeys,
+      );
+      final match = RegExp(r'(?:^|&)_rticket=([0-9]+)$').firstMatch(signed.query);
+      if (match == null) {
+        throw StateError('目录签名缺少请求票据');
+      }
+      ticket = int.parse(match.group(1)!);
+      if (ticket ~/ 1000 == stamp ~/ 1000) break;
+      stamp = (ticket ~/ 1000) * 1000;
+    }
+    if (signed == null || ticket ~/ 1000 != stamp ~/ 1000) {
+      throw StateError('目录签名票据越过了时间窗口');
+    }
+    for (final host in catalogHosts.take(2)) {
+      final result = await _post(host, _directoryPlayerPath, signed, body, {
+        'User-Agent': _directoryUa,
+        'Accept': 'application/json; charset=utf-8,application/x-protobuf',
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-SS-DP': '8662',
+        'X-XS-From-Web': '0',
+        'X-Tt-Request-Tag': 't=0;n=0',
+        'Lc': '101',
+        'X-Reading-Request':
+            '$ticket-${Random.secure().nextInt(1 << 31)}',
+      }, '目录');
+      if (result.error != null || result.status != 200 || result.bytes.isEmpty) {
+        continue;
+      }
+      try {
+        final decoded = jsonDecode(utf8.decode(result.bytes));
+        if (decoded is! Map) {
+          trace.add('目录 $host 正文不是对象');
+          continue;
+        }
+        final drama = parsePreloadDrama(decoded, seriesId);
+        trace.add('目录 $host 分集=${drama.episodes.length}');
+        return Drama(
+          id: drama.id,
+          title: drama.title,
+          cover: drama.cover,
+          intro: drama.intro,
+          source: '播放器分集目录',
+          episodes: drama.episodes,
+        );
+      } on FormatException catch (error) {
+        trace.add('目录 $host ${error.message}');
+      }
+    }
+    return null;
   }
 
   Future<Drama?> _preload(
@@ -296,9 +373,8 @@ class CatalogSession {
     }
   }
 
-  Future<({String deviceId, String installId, String cdid})> _registerOn(
-    String host,
-  ) async {
+  Future<({String deviceId, String installId, String cdid, String openudid})>
+  _registerOn(String host) async {
     final random = Random.secure();
     String hex(int count) => List.generate(
       count,
@@ -313,6 +389,7 @@ class CatalogSession {
     }
 
     final cdid = uuid();
+    final openudid = hex(8);
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final plain = utf8.encode(
       jsonEncode({
@@ -351,7 +428,7 @@ class CatalogSession {
           'rom_version': 'W528JS release-keys',
           'cdid': cdid,
           'sig_hash': '56a962410c494bbaf0b58dba20cae56f',
-          'openudid': hex(8),
+          'openudid': openudid,
           'clientudid': uuid(),
           'ipv6_list': <String>[],
           'region': 'CN',
@@ -418,7 +495,12 @@ class CatalogSession {
         !RegExp(r'^[1-9]\d{5,}$').hasMatch(installId)) {
       throw StateError('没有有效身份');
     }
-    return (deviceId: deviceId, installId: installId, cdid: cdid);
+    return (
+      deviceId: deviceId,
+      installId: installId,
+      cdid: cdid,
+      openudid: openudid,
+    );
   }
 }
 
@@ -428,6 +510,139 @@ class _Wire {
   final List<int> bytes;
   final String? error;
 }
+
+const _myDouyinPlaybackKeys = [
+  'device_platform',
+  'os',
+  'ssmix',
+  '_rticket',
+  'cdid',
+  'channel',
+  'aid',
+  'app_name',
+  'version_code',
+  'version_name',
+  'manifest_version_code',
+  'update_version_code',
+  'resolution',
+  'dpi',
+  'device_type',
+  'device_brand',
+  'language',
+  'os_api',
+  'os_version',
+  'ac',
+  'host_abi',
+  'dragon_device_type',
+  'pv_player',
+  'compliance_status',
+  'need_personal_recommend',
+  'player_so_load',
+  'is_android_pad_screen',
+  'iid',
+  'device_id',
+];
+
+const _directoryQueryKeys = [
+  'iid',
+  'device_id',
+  'ac',
+  'channel',
+  'aid',
+  'app_name',
+  'cdid',
+  'version_code',
+  'version_name',
+  'device_platform',
+  'os',
+  'ssmix',
+  'device_type',
+  'device_brand',
+  'language',
+  'os_api',
+  'os_version',
+  'manifest_version_code',
+  'resolution',
+  'dpi',
+  'update_version_code',
+  'host_abi',
+  'dragon_device_type',
+  'pv_player',
+  'compliance_status',
+  'need_personal_recommend',
+  'player_so_load',
+  'is_android_pad_screen',
+  'openudid',
+  'ts',
+  '_rticket',
+];
+
+Map<String, String> _myDouyinPlaybackQuery({
+  required String deviceId,
+  required String installId,
+  required String cdid,
+}) => {
+  'device_platform': 'android',
+  'os': 'android',
+  'ssmix': 'a',
+  'cdid': cdid,
+  'channel': 'xiaomi_8662_64',
+  'aid': '8662',
+  'app_name': 'novelread',
+  'version_code': '74332',
+  'version_name': '7.4.3.32',
+  'manifest_version_code': '74332',
+  'update_version_code': '74332',
+  'resolution': '1200*2670',
+  'dpi': '460',
+  'device_type': '23127PN0CC',
+  'device_brand': 'Xiaomi',
+  'language': 'zh',
+  'os_api': '34',
+  'os_version': '14',
+  'ac': 'wifi',
+  'host_abi': 'arm64-v8a',
+  'dragon_device_type': 'phone',
+  'pv_player': '74332',
+  'compliance_status': '0',
+  'need_personal_recommend': '1',
+  'player_so_load': '1',
+  'is_android_pad_screen': '0',
+  'iid': installId,
+  'device_id': deviceId,
+};
+
+Map<String, String> _directoryQuery(CatalogIdentity identity) => {
+  'iid': identity.installId,
+  'device_id': identity.deviceId,
+  'ac': 'wifi',
+  'channel': 'xiaomi_8662_64',
+  'aid': '8662',
+  'app_name': 'novelread',
+  'cdid': identity.cdid,
+  'version_code': '73932',
+  'version_name': '7.3.9.32',
+  'device_platform': 'android',
+  'os': 'android',
+  'ssmix': 'a',
+  'device_type': '23127PN0CC',
+  'device_brand': 'Xiaomi',
+  'language': 'zh',
+  'os_api': '34',
+  'os_version': '14',
+  'manifest_version_code': '73932',
+  'resolution': '1200*2670',
+  'dpi': '460',
+  'update_version_code': '73932',
+  'host_abi': 'arm64-v8a',
+  'dragon_device_type': 'phone',
+  'pv_player': '73932',
+  'compliance_status': '0',
+  'need_personal_recommend': '1',
+  'player_so_load': '1',
+  'is_android_pad_screen': '0',
+  'openudid': identity.openudid,
+};
 
 Map<String, String> _oneShotQuery() {
   final random = Random.secure();

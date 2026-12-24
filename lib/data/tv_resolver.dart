@@ -16,20 +16,15 @@ import 'visitor_identity.dart';
 
 export 'catalog_session.dart' show parsePreloadDrama, ResolveTrace;
 
-const _playbackHost = 'api5-normal-sinfonlineb.fqnovel.com';
-const _playbackHostAlternate = 'api5-normal-sinfonlinea.fqnovel.com';
 const _registerHost = 'log5-applog-lf.fqnovel.com';
-const _playerPath = '/novel/player/multi_video_model/player/v1';
-const _playerUa =
-    'com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)';
 const _registerUa =
     'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 
 /// Anonymous catalog and playback resolution.
 ///
-/// Episode lists use the signed preload detail route. Playable addresses use
-/// the gzip player route with the v5 envelope. Signing is pure Dart on every
-/// platform. The older video-tab GET is not the production route.
+/// Episode lists first try the signed preload detail route, then the registered
+/// player directory. Playable addresses use the gzip player route with the
+/// MyDouyin-compatible v5 envelope. Signing is pure Dart on every platform.
 class TvResolver {
   TvResolver({
     http.Client? client,
@@ -73,6 +68,7 @@ class TvResolver {
           deviceId: identity.deviceId,
           installId: identity.installId,
           cdid: identity.cdid,
+          openudid: identity.openudid,
           source: _identityFromDisk ? '沿用本机记录' : '新注册',
         );
       },
@@ -84,81 +80,22 @@ class TvResolver {
       throw const FormatException('分集 ID 无效');
     }
     final identity = await _identityForPlayback();
-    final payload = utf8.encode(
-      jsonEncode({
-        'biz_param': {
-          'detail_page_version': 0,
-          'device_level': 1,
-          'disable_digg_stat': false,
-          'disable_video_relate_book': false,
-          'need_all_video_definition': true,
-          'need_mp4_align': false,
-          'use_os_player': false,
-          'use_server_dns': false,
-          'video_platform': 1024,
-        },
-        'mixed_video_id_map': {
-          '1004': [episodeId],
-        },
-        'dr_scene': 'player',
-      }),
+    final session = CatalogSession(
+      http: _http,
+      signer: await _playbackSigner(),
+      trace: trace,
     );
-    final body = gzip.encode(payload);
-    Object? last;
-    for (final host in [_playbackHost, _playbackHostAlternate]) {
-      try {
-        final stamp = DateTime.now().millisecondsSinceEpoch;
-        final signed = (await _playbackSigner()).sign(
-          {
-            'aid': '8662',
-            'app_name': 'novelread',
-            'version_code': '74332',
-            'version_name': '7.4.3.32',
-            'manifest_version_code': '74332',
-            'channel': 'vivo_8662_64',
-            'device_platform': 'android',
-            'device_type': 'PGT-AN10',
-            'os_version': '12',
-            'update_version_code': '74332',
-            'iid': identity.installId,
-            'cdid': identity.cdid,
-            'device_id': identity.deviceId,
-          },
-          body,
-          stamp,
-        );
-        final response = await _send('POST', host, _playerPath, signed, body, {
-          'User-Agent': _playerUa,
-          'Accept': 'application/json',
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Encoding': 'gzip',
-        });
-        final root = jsonDecode(utf8.decode(response)) as Map;
-        if ('${root['code'] ?? 0}' != '0') {
-          throw StateError('播放模型业务码 ${root['code']}');
-        }
-        final data = root['data'];
-        if (data is! Map) throw StateError('播放模型缺少数据');
-        final direct = data[episodeId];
-        final nested = data['1004'];
-        final entry = direct is Map
-            ? direct
-            : nested is Map
-            ? nested[episodeId]
-            : null;
-        if (entry is! Map || entry['video_model'] == null) {
-          throw StateError('播放模型未包含该集');
-        }
-        var model = entry['video_model'];
-        if (model is String) model = jsonDecode(model);
-        if (model is! Map) throw StateError('播放模型格式无效');
-        return Map<String, dynamic>.from(model);
-      } catch (error) {
-        last = error;
-        AppLogs.shared.add(LogLevel.warning, '取流', '播放模型请求未完成，准备重试。');
-      }
+    try {
+      return await session.fetchModel(
+        episodeId,
+        deviceId: identity.deviceId,
+        installId: identity.installId,
+        cdid: identity.cdid,
+      );
+    } catch (error) {
+      AppLogs.shared.add(LogLevel.warning, '取流', '播放模型请求未完成。');
+      rethrow;
     }
-    throw StateError('播放地址暂不可用：$last');
   }
 
   Future<_PlaybackIdentity> _identityForPlayback() async {
@@ -174,6 +111,9 @@ class TvResolver {
             saved['device_id'] as String,
             saved['install_id'] as String,
             saved['cdid'] as String,
+            '${saved['openudid'] ?? ''}'.isEmpty
+                ? _randomOpenUdid()
+                : '${saved['openudid']}',
           );
         }
       } catch (_) {
@@ -191,6 +131,7 @@ class TvResolver {
           'device_id': created.deviceId,
           'install_id': created.installId,
           'cdid': created.cdid,
+          'openudid': created.openudid,
         }),
         flush: true,
       );
@@ -229,6 +170,7 @@ class TvResolver {
     }
 
     final cdid = uuid();
+    final openudid = hex(8);
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final plain = utf8.encode(
       jsonEncode({
@@ -267,7 +209,7 @@ class TvResolver {
           'rom_version': 'W528JS release-keys',
           'cdid': cdid,
           'sig_hash': '56a962410c494bbaf0b58dba20cae56f',
-          'openudid': hex(8),
+          'openudid': openudid,
           'clientudid': uuid(),
           'ipv6_list': <String>[],
           'region': 'CN',
@@ -330,31 +272,7 @@ class TvResolver {
         !RegExp(r'^[1-9]\d{5,}$').hasMatch(installId)) {
       throw StateError('设备注册未返回有效身份');
     }
-    return _PlaybackIdentity(deviceId, installId, cdid);
-  }
-
-  Future<List<int>> _send(
-    String method,
-    String host,
-    String path,
-    V5Signed signed,
-    List<int> body,
-    Map<String, String> headers,
-  ) async {
-    final uri = Uri.parse('https://$host$path?${signed.query}');
-    final response =
-        await (method == 'GET'
-                ? _http.get(uri, headers: {...headers, ...signed.headers})
-                : _http.post(
-                    uri,
-                    headers: {...headers, ...signed.headers},
-                    body: body,
-                  ))
-            .timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
-      throw StateError('$path HTTP ${response.statusCode} 空响应');
-    }
-    return response.bodyBytes;
+    return _PlaybackIdentity(deviceId, installId, cdid, openudid);
   }
 
   Future<V5PlaybackSigner> _playbackSigner() {
@@ -379,7 +297,20 @@ class TvResolver {
   }
 }
 
+String _randomOpenUdid() {
+  final random = Random.secure();
+  return List.generate(
+    8,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
 class _PlaybackIdentity {
-  const _PlaybackIdentity(this.deviceId, this.installId, this.cdid);
-  final String deviceId, installId, cdid;
+  const _PlaybackIdentity(
+    this.deviceId,
+    this.installId,
+    this.cdid,
+    this.openudid,
+  );
+  final String deviceId, installId, cdid, openudid;
 }
