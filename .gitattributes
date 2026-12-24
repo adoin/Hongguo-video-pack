@@ -1,2 +1,3 @@
 # SDK archives contain LF files. Keep patch context identical on Windows.
-scripts/patches/*.patch text eol=lf
+# Unified diffs prefix unchanged lines (including blank lines and tabs) with a space.
+scripts/patches/*.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab

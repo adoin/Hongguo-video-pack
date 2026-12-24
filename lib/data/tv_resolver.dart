@@ -11,6 +11,7 @@ import '../services/api_packages.dart';
 import '../services/app_logs.dart';
 import '../services/app_storage.dart';
 import 'catalog_session.dart';
+import 'api_package.dart';
 import 'v5_playback_signer.dart';
 import 'visitor_identity.dart';
 
@@ -50,7 +51,7 @@ class TvResolver {
     if (_ownsClient) _http.close();
   }
 
-  Future<Drama> fetchDrama(String seriesId) async {
+  Future<Drama> fetchDrama(String seriesId, {DirectorySource? source}) async {
     if (!RegExp(r'^[1-9]\d{0,31}$').hasMatch(seriesId)) {
       throw const FormatException('剧集 ID 无效');
     }
@@ -62,6 +63,7 @@ class TvResolver {
     );
     return session.fetchDrama(
       seriesId,
+      source: source,
       registered: () async {
         final identity = await _identityForPlayback();
         return (

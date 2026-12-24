@@ -4,8 +4,9 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $work = Join-Path $root '.dart_tool'
 $source = Join-Path $work 'openhongguo-src'
 $stamp = Join-Path $source '.hongputao-kernel'
-$revision = '113f076383f5f1b6cb14943806625b53bff2ec1f'
+$revision = '921ad343bc66dfb99210a3e3905f927542f21bbc'
 $patches = @(
+  (Join-Path $PSScriptRoot 'patches/openhongguo-pr19-theater.patch'),
   (Join-Path $PSScriptRoot 'patches/openhongguo-pr16.patch'),
   (Join-Path $PSScriptRoot 'patches/openhongguo-pr19-flutter.patch')
 )
@@ -22,7 +23,7 @@ if (!(Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).
   $archive = Join-Path $work 'openhongguo-pinned.tar.gz'
   gh auth status -h github.com 2>&1 | Where-Object { $_ -notmatch '(?i)token' }
   if ($LASTEXITCODE -ne 0) { throw 'GitHub authentication is required to prepare the pinned SDK' }
-  gh api "repos/J3n5en/openhongguo/tarball/$revision" > $archive
+  gh api "repos/beilunyang/openhongguo/tarball/$revision" > $archive
   if ($LASTEXITCODE -ne 0) { throw 'Pinned SDK source download failed' }
   $entries = tar -tzf $archive
   if ($LASTEXITCODE -ne 0 -or ($entries | Where-Object { $_ -match '(^/|^[A-Za-z]:|(?:^|/)\.\.(?:/|$))' })) {

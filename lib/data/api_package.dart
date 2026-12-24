@@ -7,6 +7,31 @@ enum PlaybackProvider { openhongguo, legacy }
 
 enum CatalogProvider { legacy, openhongguo, web }
 
+enum DirectorySource { player, preload, legacy, webDetail, webPlayer }
+
+const defaultDirectorySources = [
+  DirectorySource.player,
+  DirectorySource.preload,
+  DirectorySource.legacy,
+  DirectorySource.webDetail,
+  DirectorySource.webPlayer,
+];
+
+List<DirectorySource> _directorySources(Object? raw) {
+  if (raw is! List || raw.isEmpty || raw.length > DirectorySource.values.length) {
+    throw const FormatException('Invalid directory sources');
+  }
+  final known = DirectorySource.values.asNameMap();
+  final result = <DirectorySource>{};
+  for (final name in raw) {
+    final source = known[name];
+    if (source == null || !result.add(source)) {
+      throw const FormatException('Unknown or duplicate directory source');
+    }
+  }
+  return List.unmodifiable(result);
+}
+
 final class CatalogPolicy {
   const CatalogPolicy({
     this.search = const [
@@ -143,6 +168,7 @@ final class ApiPackage {
     this.theaterChannel,
     this.resolver,
     this.catalog,
+    this.directorySources,
   );
 
   /// Room for a schema 3 document: rule fields plus the base64 constants.
@@ -160,6 +186,7 @@ final class ApiPackage {
   final String theaterChannel;
   final ResolverMaterial? resolver;
   final CatalogPolicy catalog;
+  final List<DirectorySource> directorySources;
   static const theaterChannels = {'找剧', '首页真人剧', '首页漫剧'};
 
   static final bundled = ApiPackage._(
@@ -183,6 +210,7 @@ final class ApiPackage {
     '找剧',
     null,
     const CatalogPolicy(),
+    defaultDirectorySources,
   );
 
   factory ApiPackage.decode(Uint8List bytes) {
@@ -199,11 +227,12 @@ final class ApiPackage {
       'playback',
       if (schema != 1) 'theater',
       if (schema == 3) 'resolver',
-      if (schema == 4) 'catalog',
+      if (schema == 4 || schema == 5) 'catalog',
+      if (schema == 5) 'directorySources',
     });
     final version = data['version'];
     if (data['schema'] is! int ||
-        !const {1, 2, 3, 4}.contains(schema) ||
+        !const {1, 2, 3, 4, 5}.contains(schema) ||
         version is! String ||
         !_version.hasMatch(version)) {
       throw const FormatException('Unsupported API package version');
@@ -268,9 +297,10 @@ final class ApiPackage {
       List.unmodifiable(playback),
       channel,
       resolver,
-      schema == 4
+      schema == 4 || schema == 5
           ? CatalogPolicy.decode(data['catalog'])
           : const CatalogPolicy(),
+      schema == 5 ? _directorySources(data['directorySources']) : defaultDirectorySources,
     );
   }
 

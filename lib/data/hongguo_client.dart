@@ -96,6 +96,7 @@ class HongguoClient {
     VisitorIdentityProvider? identities,
     RuntimePlaybackProvider? runtime,
     this.resolvePlayback,
+    this.apiPackage,
   }) : _http = client ?? LoggedHttpClient(),
        identities = identities ?? VisitorIdentityStore.shared,
        signer = signer ?? NativeRequestSigner(),
@@ -115,6 +116,7 @@ class HongguoClient {
   final RequestSigner signer;
   final VisitorIdentityProvider identities;
   final RuntimePlaybackProvider? runtime;
+  final ApiPackage Function()? apiPackage;
   final bool _useBuiltInResolver;
   final bool _openHongguo;
   final Future<List<MediaVariant>> Function(Episode episode)? resolvePlayback;
@@ -214,58 +216,45 @@ class HongguoClient {
   Future<Drama> fetchDrama(String input) async {
     final id = seriesIdFromInput(input);
     final notes = <String>[];
-    if (_useBuiltInResolver) {
+    final rules = apiPackage?.call() ?? ApiPackages.shared.current;
+    for (final source in rules.directorySources) {
       try {
-        return await _builtIn.fetchDrama(id);
-      } catch (error) {
-        final detail = error is StateError ? error.message : '$error';
-        notes.add('内置 v5 目录：\n$detail');
-        AppLogs.shared.add(LogLevel.warning, '分集', detail);
-      }
-    } else {
-      notes.add('内置 v5 目录：未启用，因为调用方注入了测试客户端或签名器。');
-    }
-    // Legacy detail POST. Empty bodies are expected on the current upstream;
-    // the web page remains the secondary catalog.
-    try {
-      final result = await _post('/novel/player/video_detail/v1/', {
-        'series_id': id,
-      });
-      return parseAppDrama(result, id);
-    } catch (appError) {
-      notes.add('旧版详情接口：$appError');
-      for (final page in ['detail', 'player']) {
-        try {
-          final uri = page == 'detail'
-              ? Uri.https('hongguoduanju.com', '/detail', {'series_id': id})
-              : Uri.https('hongguoduanju.com', '/player/$id');
-          final response = await _http
-              .get(
-                uri,
-                headers: const {
-                  'User-Agent': 'Mozilla/5.0',
-                  'Accept': 'text/html',
-                },
-              )
-              .timeout(const Duration(seconds: 25));
-          if (response.statusCode != 200) {
-            notes.add(
-              '网页$page HTTP ${response.statusCode} 正文${response.bodyBytes.length}字节',
-            );
-            continue;
-          }
-          return parseWebDrama(utf8.decode(response.bodyBytes), id);
-        } catch (error) {
-          final detail = error is FormatException
-              ? error.message
-              : error is StateError
-              ? error.message
-              : error.runtimeType.toString();
-          notes.add('网页$page：$detail');
+        switch (source) {
+          case DirectorySource.preload:
+          case DirectorySource.player:
+            if (!_useBuiltInResolver) continue;
+            return await _builtIn.fetchDrama(id, source: source);
+          case DirectorySource.legacy:
+            final result = await _post('/novel/player/video_detail/v1/', {
+              'series_id': id,
+            });
+            return parseAppDrama(result, id);
+          case DirectorySource.webDetail:
+          case DirectorySource.webPlayer:
+            final uri = source == DirectorySource.webDetail
+                ? Uri.https(ApiPackage.webHost, '/detail', {'series_id': id})
+                : Uri.https(ApiPackage.webHost, '/player/$id');
+            final response = await _http.get(uri, headers: const {
+              'User-Agent': 'Mozilla/5.0',
+              'Accept': 'text/html',
+            }).timeout(const Duration(seconds: 25));
+            if (response.statusCode != 200) {
+              throw StateError('HTTP ${response.statusCode} 正文${response.bodyBytes.length}字节');
+            }
+            return parseWebDrama(utf8.decode(response.bodyBytes), id);
         }
+      } catch (error) {
+        final detail = switch (error) {
+          StateError() => error.message,
+          FormatException() => error.message,
+          _ => error.runtimeType.toString(),
+        };
+        final note = '${source.name}：$detail';
+        notes.add(note);
+        AppLogs.shared.add(LogLevel.warning, '分集', note);
       }
-      throw StateError(notes.join('\n'));
     }
+    throw StateError(notes.isEmpty ? '没有可用的分集来源' : notes.join('\n'));
   }
 
   Future<List<MediaVariant>> fetchVariants(

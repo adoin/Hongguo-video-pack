@@ -1,0 +1,201 @@
+diff --git a/bindings/flutter/lib/src/types.dart b/bindings/flutter/lib/src/types.dart
+index 9f875942..4ff230f7 100644
+--- a/bindings/flutter/lib/src/types.dart
++++ b/bindings/flutter/lib/src/types.dart
+@@ -1375,6 +1375,17 @@ class Series {
+   final String author;
+   final String category;
+   final int words;
++  /// Vid 是首页瀑布流卡片直接给出的可播视频 id（通常是第 1 集），
++  /// 可以直接交给 ResolvePlayback，不需要先列集。商城卡片为空。
++  final String vid;
++  /// DurationSeconds 是整部剧的总时长，不是单集时长。
++  final int durationSeconds;
++  /// PlayCount 是服务端上报的播放量。
++  final int playCount;
++  /// RecText 是卡片上的热度角标文案，例如 "4390万热度"。
++  final String recText;
++  /// Vertical 标记竖屏短剧；首页漫剧的卡片为 false。
++  final bool? vertical;
+   /// Status 是发布状态；PayType 是付费墙状态。
+   final SeriesStatus status;
+   final PayType payType;
+@@ -1419,6 +1430,11 @@ class Series {
+     this.author = '',
+     this.category = '',
+     this.words = 0,
++    this.vid = '',
++    this.durationSeconds = 0,
++    this.playCount = 0,
++    this.recText = '',
++    this.vertical,
+     this.status = const SeriesStatus(0),
+     this.payType = const PayType(0),
+     this.contentType = const ContentType(0),
+@@ -1450,6 +1466,11 @@ class Series {
+         author: _asString(j['author']),
+         category: _asString(j['category']),
+         words: _asInt(j['words']),
++        vid: _asString(j['vid']),
++        durationSeconds: _asInt(j['duration_seconds']),
++        playCount: _asInt(j['play_count']),
++        recText: _asString(j['rec_text']),
++        vertical: _asBool(j['vertical']),
+         status: SeriesStatus(_asInt(j['status'])),
+         payType: PayType(_asInt(j['pay_type'])),
+         contentType: ContentType(_asInt(j['content_type'])),
+@@ -1481,6 +1502,11 @@ class Series {
+         'author': author,
+         'category': category,
+         'words': words,
++        'vid': vid,
++        'duration_seconds': durationSeconds,
++        'play_count': playCount,
++        'rec_text': recText,
++        if (vertical != null) 'vertical': vertical!,
+         'status': status.value,
+         'pay_type': payType.value,
+         'content_type': contentType.value,
+@@ -1568,6 +1594,17 @@ class SeriesSummary {
+   final String author;
+   final String category;
+   final int words;
++  /// Vid 是首页瀑布流卡片直接给出的可播视频 id（通常是第 1 集），
++  /// 可以直接交给 ResolvePlayback，不需要先列集。商城卡片为空。
++  final String vid;
++  /// DurationSeconds 是整部剧的总时长，不是单集时长。
++  final int durationSeconds;
++  /// PlayCount 是服务端上报的播放量。
++  final int playCount;
++  /// RecText 是卡片上的热度角标文案，例如 "4390万热度"。
++  final String recText;
++  /// Vertical 标记竖屏短剧；首页漫剧的卡片为 false。
++  final bool? vertical;
+ 
+   const SeriesSummary({
+     this.id = '',
+@@ -1579,6 +1616,11 @@ class SeriesSummary {
+     this.author = '',
+     this.category = '',
+     this.words = 0,
++    this.vid = '',
++    this.durationSeconds = 0,
++    this.playCount = 0,
++    this.recText = '',
++    this.vertical,
+   });
+ 
+   /// 从 Go SDK 输出的 JSON 解码；缺省的字段取零值。
+@@ -1592,6 +1634,11 @@ class SeriesSummary {
+         author: _asString(j['author']),
+         category: _asString(j['category']),
+         words: _asInt(j['words']),
++        vid: _asString(j['vid']),
++        durationSeconds: _asInt(j['duration_seconds']),
++        playCount: _asInt(j['play_count']),
++        recText: _asString(j['rec_text']),
++        vertical: _asBool(j['vertical']),
+       );
+ 
+   /// 编码成与 Go SDK 相同的 JSON。
+@@ -1605,6 +1652,11 @@ class SeriesSummary {
+         'author': author,
+         'category': category,
+         'words': words,
++        'vid': vid,
++        'duration_seconds': durationSeconds,
++        'play_count': playCount,
++        'rec_text': recText,
++        if (vertical != null) 'vertical': vertical!,
+       };
+ }
+ 
+diff --git a/internal/protocol/parse.go b/internal/protocol/parse.go
+index e5d1336e..bb713cd9 100644
+--- a/internal/protocol/parse.go
++++ b/internal/protocol/parse.go
+@@ -104,9 +104,22 @@ func (f *flexInt64) UnmarshalJSON(b []byte) error {
+ }
+ 
+ type catalogVideo struct {
+-	SeriesID    flexString `json:"series_id"`
+-	Title       string     `json:"title"`
+-	VideoDetail struct {
++	SeriesID flexString `json:"series_id"`
++	Title    string     `json:"title"`
++	// 首页瀑布流（show_type 507）把可播视频、封面、摘要和热度直接放在
++	// video_data 上，没有 video_detail；商城卡片则相反，字段都在
++	// video_detail 里。两者共用 catalogVideo。
++	VID          flexString `json:"vid"`
++	VideoDesc    string     `json:"video_desc"`
++	Cover        string     `json:"cover"`
++	HorizCover   string     `json:"horiz_cover"`
++	Duration     int        `json:"duration"`
++	EpisodeCount int        `json:"episode_cnt"`
++	Vertical     bool       `json:"vertical"`
++	ContentType  int        `json:"content_type"`
++	PlayCount    flexInt64  `json:"play_cnt"`
++	RecText      string     `json:"rec_text"`
++	VideoDetail  struct {
+ 		Title        string            `json:"series_title"`
+ 		Intro        string            `json:"series_intro"`
+ 		Cover        string            `json:"series_cover"`
+@@ -290,10 +303,32 @@ func appendCatalogCell(page *CatalogPage, cell catalogCell) {
+ 		if count == 0 {
+ 			count = len(v.VideoDetail.VideoList)
+ 		}
+-		page.Items = append(page.Items, model.SeriesSummary{
+-			ID: id, Title: title, Description: v.VideoDetail.Intro,
+-			CoverURL: v.VideoDetail.Cover, EpisodeCount: count,
+-		})
++		if count == 0 {
++			count = v.EpisodeCount
++		}
++		intro := v.VideoDetail.Intro
++		cover := v.VideoDetail.Cover
++		item := model.SeriesSummary{
++			ID: id, Title: title, Description: intro,
++			CoverURL: cover, EpisodeCount: count,
++		}
++		// 首页瀑布流没有 video_detail：封面、摘要、可播视频和热度都在
++		// video_data 上，需要单独取，否则卡片只剩标题。
++		if v.VideoDetail.Title == "" {
++			if item.Description == "" {
++				item.Description = v.VideoDesc
++			}
++			if item.CoverURL == "" {
++				item.CoverURL = v.Cover
++			}
++			item.Vid = v.VID.String()
++			item.DurationSeconds = v.Duration
++			item.PlayCount = int64(v.PlayCount)
++			item.RecText = v.RecText
++			vertical := v.Vertical
++			item.Vertical = &vertical
++		}
++		page.Items = append(page.Items, item)
+ 	}
+ 	if cell.VideoDetail != nil {
+ 		for _, card := range cell.VideoDetail.Cards {
+diff --git a/sdk/model/catalog.go b/sdk/model/catalog.go
+index 7c7f12bb..8c469ae6 100644
+--- a/sdk/model/catalog.go
++++ b/sdk/model/catalog.go
+@@ -258,6 +258,17 @@ type SeriesSummary struct {
+ 	Author   string `json:"author,omitempty"`
+ 	Category string `json:"category,omitempty"`
+ 	Words    int64  `json:"words,omitempty"`
++	// Vid 是首页瀑布流卡片直接给出的可播视频 id（通常是第 1 集），
++	// 可以直接交给 ResolvePlayback，不需要先列集。商城卡片为空。
++	Vid string `json:"vid,omitempty"`
++	// DurationSeconds 是整部剧的总时长，不是单集时长。
++	DurationSeconds int `json:"duration_seconds,omitempty"`
++	// PlayCount 是服务端上报的播放量。
++	PlayCount int64 `json:"play_count,omitempty"`
++	// RecText 是卡片上的热度角标文案，例如 "4390万热度"。
++	RecText string `json:"rec_text,omitempty"`
++	// Vertical 标记竖屏短剧；首页漫剧的卡片为 false。
++	Vertical *bool `json:"vertical,omitempty"`
+ }
+ 
+ // Series 是一部短剧的详情视图。

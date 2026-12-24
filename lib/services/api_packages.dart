@@ -354,9 +354,8 @@ Future<ApiPackageDownload?> fetchStaticApiPackage(
     try {
       final json = await readApiFeed(client, url, timeout);
       // Older clients and the existing VPS mirror still read the schema 2 envelope.
-      final envelope = json.containsKey('catalogPackage')
-          ? json['catalogPackage'] as Map<String, dynamic>
-          : json;
+      final envelope = (json['directoryPackage'] ?? json['catalogPackage'] ?? json)
+          as Map<String, dynamic>;
       final digest = envelope['digest'] as String;
       final bytes = base64Decode(envelope['body'] as String);
       final package = ApiPackages._verify(bytes, digest);

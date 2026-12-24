@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hongguo_studio/data/api_package.dart';
 import 'package:hongguo_studio/data/discovery_client.dart';
+import 'package:hongguo_studio/data/hongguo_client.dart';
 import 'package:hongguo_studio/domain/discovery.dart';
 import 'package:hongguo_studio/data/v5_playback_signer.dart';
 import 'package:hongguo_studio/services/api_packages.dart';
@@ -54,6 +55,46 @@ void main() {
 
   ApiPackage decodeRules(Map<String, dynamic> rules) =>
       ApiPackage.decode(Uint8List.fromList(utf8.encode(jsonEncode(rules))));
+
+  test('directory policy controls order, fallback and disabling a source', () async {
+    final rules = policyPackage();
+    expect(decodeRules(rules).directorySources, defaultDirectorySources);
+    rules['schema'] = 5;
+    rules['directorySources'] = ['webPlayer', 'webDetail'];
+    var current = decodeRules(rules);
+    final paths = <String>[];
+    final client = HongguoClient(
+      apiPackage: () => current,
+      client: MockClient((request) async {
+        paths.add(request.url.path);
+        final detail = request.url.path == '/detail';
+        return http.Response('window._ROUTER_DATA=${jsonEncode({
+          'loaderData': {
+            'player_page': {
+              'seriesDetail': {
+                'series_id': '123',
+                'series_name': 'Sample',
+                'episode_cnt': 2,
+                'vid_list': ['11', if (detail) '12'],
+              },
+            },
+          },
+        })};', 200);
+      }),
+    );
+    addTearDown(client.close);
+    expect((await client.fetchDrama('123')).episodes.length, 2);
+    expect(paths, ['/player/123', '/detail']);
+    paths.clear();
+    rules['directorySources'] = ['webPlayer'];
+    current = decodeRules(rules);
+    await expectLater(client.fetchDrama('123'), throwsStateError);
+    expect(paths, ['/player/123']);
+    for (final bad in [[], ['player', 'player'], ['https://other.example']]) {
+      rules['directorySources'] = bad;
+      expect(() => decodeRules(rules), throwsFormatException);
+    }
+  });
 
   test('catalog policy is bounded and pinned through pagination', () async {
     final rules = policyPackage();

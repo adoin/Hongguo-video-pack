@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../domain/drama.dart';
+import 'api_package.dart';
 import 'tt_encrypt.dart';
 import 'v5_playback_signer.dart';
 
@@ -68,12 +69,32 @@ class CatalogSession {
   Future<Drama> fetchDrama(
     String seriesId, {
     Future<CatalogIdentity> Function()? registered,
+    DirectorySource? source,
   }) async {
     if (!RegExp(r'^[1-9]\d{0,31}$').hasMatch(seriesId)) {
       throw const FormatException('剧集 ID 无效');
     }
-    trace.add('目录路径=v5预加载；一次性身份；不读取旧版 visitor 文件');
     trace.add('签名常量=${signer.source}');
+    if (source == null || source == DirectorySource.preload) {
+      trace.add('目录路径=v5预加载；一次性身份；不读取旧版 visitor 文件');
+      final drama = await _preloadDirectory(seriesId);
+      if (drama != null) return drama;
+    }
+    if (registered != null && (source == null || source == DirectorySource.player)) {
+      trace.add('使用本机注册身份读取 player 目录');
+      try {
+        final identity = await registered();
+        trace.add('设备注册结果=${identity.source}');
+        final drama = await _playerDirectory(seriesId, identity);
+        if (drama != null) return drama;
+      } catch (error) {
+        trace.add('player 目录读取失败：${_safeError(error)}');
+      }
+    }
+    throw StateError(trace.text);
+  }
+
+  Future<Drama?> _preloadDirectory(String seriesId) async {
     final body = utf8.encode(
       jsonEncode({
         'dr_scene': 'preload',
@@ -94,19 +115,7 @@ class CatalogSession {
       final drama = await _preload(host, seriesId, body, _oneShotQuery());
       if (drama != null) return drama;
     }
-    final load = registered;
-    if (load != null) {
-      trace.add('一次性身份没有完整目录，改用本机注册身份读取 player 目录');
-      try {
-        final identity = await load();
-        trace.add('设备注册结果=${identity.source}');
-        final drama = await _playerDirectory(seriesId, identity);
-        if (drama != null) return drama;
-      } catch (error) {
-        trace.add('设备注册未完成：${_safeError(error)}');
-      }
-    }
-    throw StateError(trace.text);
+    return null;
   }
 
   Future<Map<String, dynamic>> fetchModel(

@@ -24,12 +24,14 @@
 
 ## 回退顺序
 
-分集目录：
+分集目录由 API 包 schema 5 的 `directorySources` 控制。客户端在一次目录请求开始时固定顺序，逐一尝试已启用的来源，首个完整目录胜出。列表只能使用下列内置名称，省略的来源停用。空列表、重复项或未知名称会使更新被拒绝。旧规则包使用以下默认顺序。
 
-1. 内置 v5 预加载。
-2. 内置 player 目录。预加载为空或失败后使用。
-3. 旧版 `POST /novel/player/video_detail/v1/`。当前上游对这条常见的是空正文。
-4. 官网 `hongguoduanju.com` 的 `/detail`，然后是 `/player/<剧集 ID>`。网页若只嵌入预览 `vid_list`，而 `episode_cnt` 仍是全剧集数，会明确拒绝，不能当作完整目录。
+1. `player` 使用内置 player 目录。
+2. `preload` 使用内置预加载目录。
+3. `legacy` 使用旧版详情接口。
+4. `webDetail` 和 `webPlayer` 分别使用官网详情页和播放页，拒绝不完整的预览目录。
+
+静态更新文件同时保留 schema 2 外层、schema 4 的 `catalogPackage` 和 schema 5 的 `directoryPackage`，各自校验摘要。目录顺序与搜索、推荐、播放取址顺序相互独立。
 
 播放地址：
 

@@ -4,6 +4,8 @@
 
 ## 机制
 
+2.2.0 起客户端按在线规则包的 `directorySources` 调度目录来源，默认优先 player，其次 preload，再尝试旧版详情与两条官网路径。以下记录描述此前的探测顺序。具体配置见 [架构说明](../../docs/architecture.md#回退顺序)。
+
 2026-12-09 可用的预加载目录和旧 v5 `sign` 播放模型，在 2026-12-24 的无缓存请求中都返回 HTTP 200 空正文。匿名注册仍然成功。当前真正返回目录和模型的是：
 
 1. 向 `log5-applog-lf.fqnovel.com/service/2/device_register/` 提交 TTEncrypt 后的匿名设备资料，得到本机 `device_id`、`install_id`，并记住本次生成的 `cdid` 与 `openudid`。身份只保存在应用支持目录，不随安装包分发。
