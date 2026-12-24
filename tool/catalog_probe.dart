@@ -57,6 +57,7 @@ Future<void> main(List<String> args) async {
               deviceId: created.deviceId,
               installId: created.installId,
               cdid: created.cdid,
+              openudid: created.openudid,
               source: '新注册',
             );
           },

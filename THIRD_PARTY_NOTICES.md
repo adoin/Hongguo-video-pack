@@ -44,6 +44,15 @@ standard SM3 (GM/T 0004-2012) and the branch mixer the GPL signer calls.
 `lib/data/v5_playback_signer.dart` is the pure Dart port of those same GPL
 modules plus the shim. It is the signer used on Android and Windows.
 `tv_worker.cjs` stays only so tests can compare that port with Node.
+The later `signKeysMyDouyin` envelope follows the GPL-3.0-only
+`webos/service/playback-v5-sign.js` in
+[aston314/hongguo-tv](https://github.com/aston314/hongguo-tv) as of
+2026-12-24. That envelope adapts the Apache-2.0 MyDouyin V5 profile from
+[margbug01/MyDouyin](https://github.com/margbug01/MyDouyin) commit
+`fe6d00e4c8d74cb9c3afd9e1d2a5671d719e8d56`. The Apache-2.0 text is in
+`licenses/Apache-2.0-MyDouyin.txt`. Catalog assembly for
+`POST /novel/player/multi_video_detail/player/v1` follows the observed
+request sequence in that same GPL source tree.
 `test/fixtures/signing-v5-official.json` is the upstream synthetic vector file
 `core/internal/jsresolver/testdata/signing-v5-official.json` (clock
 `1800000000000`, nonce `synthetic`, random words `0x80000000`). It contains no

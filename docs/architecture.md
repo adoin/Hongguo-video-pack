@@ -15,23 +15,25 @@
 
 内置目录和播放按下面的顺序请求。签名常量来自 `playback-v5-constants.json`（见下一节的内置副本和远程副本）。
 
-1. **分集目录。** `POST /novel/player/multi_video_detail/preload/v1`。查询使用 v5 `signKeys`：字段按固定顺序排列，`_rticket` 放在最后。正文是未压缩 JSON。身份是一次性数字，不读取旧的 `visitor-v1.json`。主机依次为 `api5-normal-sinfonlineb`、`api5-normal-sinfonlinea`、`api5-normal-lf`、`api5-normal-hl`。成功时业务码为 0，分集在 `data[series_id].video_data.video_list`。若响应声明了 `episode_cnt`，它必须等于列表长度。
-2. **设备注册。** 目录在一次性身份下为空或失败时，以及播放取流时，向 `https://log5-applog-lf.fqnovel.com/service/2/device_register/` 提交 TTEncrypt 后的匿名设备资料；失败再试 `log5-applog.fqnovel.com`。返回的 `device_id`、`install_id` 和本次生成的 `cdid` 只写在应用支持目录。诊断里只会写“新注册”或“沿用本机记录”，不写身份本身。
-3. **播放模型。** `POST /novel/player/multi_video_model/player/v1`。查询使用已注册身份和 v5 `sign`。正文是 gzip 后的 JSON，`mixed_video_id_map` 的内容类型为 `1004`，`dr_scene` 为 `player`。模型在 `data[episode_id].video_model`。`bytevc1` 保留，`bytevc2` 跳过。`spade_a` 仍由现有媒体解密处理。
+1. **分集目录。** 先试 `POST /novel/player/multi_video_detail/preload/v1`。查询使用 v5 `signKeys`：字段按固定顺序排列，`_rticket` 放在最后。正文是未压缩 JSON。身份是一次性数字，不读取旧的 `visitor-v1.json`。主机依次为 `api5-normal-sinfonlineb`、`api5-normal-sinfonlinea`、`api5-normal-lf`、`api5-normal-hl`。成功时业务码为 0，分集在 `data[series_id].video_data.video_list`。若响应声明了 `episode_cnt`，它必须等于列表长度。2026-12-24 起这条常见为空正文。
+2. **设备注册。** 目录在一次性身份下为空或失败时，以及播放取流时，向 `https://log5-applog-lf.fqnovel.com/service/2/device_register/` 提交 TTEncrypt 后的匿名设备资料；失败再试 `log5-applog.fqnovel.com`。返回的 `device_id`、`install_id` 和本次生成的 `cdid`、`openudid` 只写在应用支持目录。诊断里只会写“新注册”或“沿用本机记录”，不写身份本身。
+3. **播放器目录。** 预加载没有完整目录时，用已注册身份请求 `POST /novel/player/multi_video_detail/player/v1`。查询使用 MyDouyin 兼容的 v5 `signKeysMyDouyin`，`dr_scene` 为 `player`。目录字段和完整性校验与预加载相同。
+4. **播放模型。** `POST /novel/player/multi_video_model/player/v1`。查询使用已注册身份和 `signKeysMyDouyin`。正文是 gzip 后的 JSON，`mixed_video_id_map` 的内容类型为 `1004`，`dr_scene` 为 `player`。模型在 `data[episode_id].video_model`。`bytevc1` 保留，`bytevc2` 跳过。`spade_a` 仍由现有媒体解密处理。旧的 v5 `sign` 播放查询在 2026-12-24 的对照里返回空正文。
 
-`sign` / `signKeys` 的实现在 `lib/data/v5_playback_signer.dart`。固定熵向量与 `assets/protocol/v5/` 里的 Node 签名器逐字节对照，生产请求使用当次生成的随机数和时间。
+`sign` / `signKeys` / `signKeysMyDouyin` 的实现在 `lib/data/v5_playback_signer.dart`。固定熵向量与 `assets/protocol/v5/` 里的 Node 签名器逐字节对照，生产请求使用当次生成的随机数和时间。签名常量文件没有因这次目录和播放修复而更换。
 
 ## 回退顺序
 
 分集目录：
 
 1. 内置 v5 预加载。
-2. 旧版 `POST /novel/player/video_detail/v1/`。当前上游对这条常见的是空正文。
-3. 官网 `hongguoduanju.com` 的 `/detail`，然后是 `/player/<剧集 ID>`。网页若只嵌入预览 `vid_list`，而 `episode_cnt` 仍是全剧集数，会明确拒绝，不能当作完整目录。
+2. 内置 player 目录。预加载为空或失败后使用。
+3. 旧版 `POST /novel/player/video_detail/v1/`。当前上游对这条常见的是空正文。
+4. 官网 `hongguoduanju.com` 的 `/detail`，然后是 `/player/<剧集 ID>`。网页若只嵌入预览 `vid_list`，而 `episode_cnt` 仍是全剧集数，会明确拒绝，不能当作完整目录。
 
 播放地址：
 
-1. 内置 v5 `player/v1`。
+1. 内置 v5 `player/v1`，使用 `signKeysMyDouyin`。
 2. 规则包 `playback` 列表中的来源，默认先 OpenHongguo，再旧签名。OpenHongguo 不可用时直接走旧签名。
 3. 旧签名仍是原来的 video-tab / POST 链，只在前面的来源失败后使用。
 
@@ -84,7 +86,7 @@ python3 scripts/pack_v5_resolver.py --stdout
 dart run tool/catalog_probe.dart
 ```
 
-默认探测两部示例剧的目录和第一集档位。输出可以粘贴，里面没有身份、链接和密钥。开头一行说明本次用的是内置常量还是远程常量；远程副本无效或并不比内置更新时，会写明原因并继续用内置文件。随后每一部剧有目录是否成功、分集数、播放档位数，以及带“签名常量”“目录路径”“预加载”“设备注册”的跟踪。
+默认探测两部示例剧的目录和第一集档位。输出可以粘贴，里面没有身份、链接和密钥。开头一行说明本次用的是内置常量还是远程常量；远程副本无效或并不比内置更新时，会写明原因并继续用内置文件。随后每一部剧有目录是否成功、分集数、播放档位数，以及带“签名常量”“目录路径”“预加载”“目录”“设备注册”“播放”的跟踪。
 
 发行包里的失败会进“设置 → 开发者日志”。关注这几类：
 

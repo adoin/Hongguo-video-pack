@@ -17,10 +17,18 @@ class V5PlaybackSigner {
     Random? random,
     int? started,
     String? nonce,
+    int? launch,
+    int? pid,
+    int? ppid,
+    int? counter,
     this.source = '内置 ${ResolverMaterial.bundledVersion}',
   }) : _random = random ?? Random.secure(),
        started = started ?? DateTime.now().millisecondsSinceEpoch,
-       nonce = nonce ?? _urlNonce(random ?? Random.secure());
+       nonce = nonce ?? _urlNonce(random ?? Random.secure()),
+       launch = launch ?? 100 + (random ?? Random.secure()).nextInt(21),
+       pid = pid ?? 3000 + (random ?? Random.secure()).nextInt(25000),
+       ppid = ppid ?? 500 + (random ?? Random.secure()).nextInt(700),
+       _counter = counter ?? 20 + (random ?? Random.secure()).nextInt(100);
 
   final V5Constants constants;
 
@@ -29,6 +37,10 @@ class V5PlaybackSigner {
   final Random _random;
   final int started;
   final String nonce;
+  final int launch;
+  final int pid;
+  final int ppid;
+  int _counter;
 
   static const signKeyOrder = [
     'aid',
@@ -65,6 +77,27 @@ class V5PlaybackSigner {
     started: started,
   );
 
+  /// MyDouyin-compatible v5 envelope used by the current catalog and player routes.
+  V5Signed signKeysMyDouyin(
+    Map<String, String> values,
+    List<int> body,
+    int stamp,
+    List<String> keys,
+  ) => signFixed(
+    values: values,
+    body: body,
+    stamp: stamp,
+    keys: keys,
+    words: List.generate(4, (_) => _random.nextInt(1 << 32)),
+    nonce: nonce,
+    started: started,
+    mydouyin: true,
+    launch: launch,
+    pid: pid,
+    ppid: ppid,
+    counter: _counter,
+  );
+
   /// Same steps as Node `sign` / `signKeys` / `signOfficial`, with entropy fixed.
   V5Signed signFixed({
     required Map<String, String> values,
@@ -75,9 +108,12 @@ class V5PlaybackSigner {
     required int started,
     List<String>? keys,
     bool official = false,
+    bool mydouyin = false,
     int? now,
     int? launch,
     int? pid,
+    int? ppid,
+    int? counter,
   }) {
     final tuned = _tuneKeys(
       values,
@@ -85,15 +121,26 @@ class V5PlaybackSigner {
       stamp,
       keys ?? signKeyOrder,
       official: official,
+      preserveStar: mydouyin,
     );
     final ts = u32(stamp ~/ 1000);
     final process = _Process(
       nonce,
       started,
       now ?? started,
-      launch ?? 0,
-      pid ?? 0,
+      launch ?? this.launch,
+      pid ?? this.pid,
+      ppid ?? this.ppid,
+      counter ?? _counter,
     );
+    final signedWords = mydouyin
+        ? [
+            words[0] & 0x7fffffff,
+            words[1] & 0x7fffffff,
+            words[2] & 0x7fffffff,
+            words[3],
+          ]
+        : words;
     final headers = <String, String>{
       'X-Khronos': '$ts',
       'X-Helios': helios(ts, words[3]),
@@ -102,12 +149,18 @@ class V5PlaybackSigner {
         ts,
         tuned.q,
         tuned.m,
-        words,
+        signedWords,
         process,
         official: official,
+        mydouyin: mydouyin,
       ),
     };
-    if (!official || body.isNotEmpty) {
+    if (mydouyin) {
+      _counter = process.counter;
+      headers['X-SS-STUB'] = body.isEmpty
+          ? _hex(tuned.m).toUpperCase()
+          : md5.convert(body).toString().toUpperCase();
+    } else if (!official || body.isNotEmpty) {
       headers['X-SS-STUB'] = _hex(tuned.m).toUpperCase();
     }
     return V5Signed(tuned.query, headers);
@@ -119,6 +172,7 @@ class V5PlaybackSigner {
     int stamp,
     List<String> keys, {
     bool official = false,
+    bool preserveStar = false,
   }) {
     final bytes = Uint8List.fromList(body);
     for (var offset = 0; offset < 1024; offset++) {
@@ -127,7 +181,7 @@ class V5PlaybackSigner {
             final value = key == '_rticket'
                 ? '${stamp + offset}'
                 : values[key] ?? '';
-            return '$key=${_encodeQuery(value, official: official)}';
+            return '$key=${_encodeQuery(value, official: official || preserveStar)}';
           })
           .join('&');
       final branch = official
@@ -181,9 +235,12 @@ class V5PlaybackSigner {
     List<int> words,
     _Process process, {
     bool official = false,
+    bool mydouyin = false,
   }) {
     final hash = _f13(q, m, ts);
-    final message = official
+    final message = mydouyin
+        ? _myDouyinProto(values, ts, words[0], q, hash, process)
+        : official
         ? _officialProto(values, ts, words[0], q, hash, process)
         : _proto(values, ts, words[0], q, hash, process);
     final signKey = constants.key;
@@ -461,6 +518,124 @@ class V5PlaybackSigner {
     return Uint8List.fromList(p);
   }
 
+  Uint8List _myDouyinDevice(
+    Map<String, String> values,
+    _Process process,
+    int nowMillis,
+  ) {
+    final digest = sha256
+        .convert(utf8.encode('medusa-device\u0000${values['device_id'] ?? ''}'))
+        .bytes;
+    int pick(int i, int n) => _readU32LE(digest, i * 4) % n;
+    final storage = _f32(
+      const [106.83, 108.57, 229.36, 233.91, 487.62][pick(0, 5)] +
+          _f32(pick(1, 400) / 1000),
+    );
+    final memory = _f32(
+      const [5.37, 7.42, 11.18, 15.07][pick(2, 4)] + _f32(pick(3, 90) / 1000),
+    );
+    final install = 1795440816000 - 86400000 - pick(4, 20 * 86400000);
+    final ratio = _f32(0.25 + _f32(pick(5, 500) / 1000));
+    final device = <int>[];
+    _sint(device, 1, 1);
+    _text(device, 3, '8662');
+    _text(device, 4, values['device_id'] ?? '');
+    _text(device, 5, '!notset!');
+    _text(device, 6, '!noperm!');
+    _sint(device, 7, -888888);
+    _sint(device, 8, -888888);
+    _sint(device, 9, 2);
+    _sint(device, 10, -888888);
+    _text(device, 11, '!notset!');
+    _text(device, 12, 'Asia/Shanghai,8');
+    _text(device, 13, 'zh_CN');
+    _sint(device, 14, 8);
+    _float32(device, 16, storage);
+    _float32(device, 17, _f32(storage * ratio));
+    _float32(device, 18, memory);
+    _float32(device, 19, _f32(0.35 + _f32(pick(6, 900) / 1000)));
+    _float32(device, 20, _f32(storage * 2));
+    _float32(device, 21, _f32(_f32(storage * ratio) * 2));
+    _text(device, 22, values['os_version'] ?? '');
+    _sint(device, 23, 60);
+    _sint(device, 24, 10);
+    _sint(device, 25, install);
+    _sint(device, 26, process.started + 540);
+    _sint(device, 27, install);
+    _sint(device, 28, nowMillis);
+    _sint(device, 29, 1);
+    _text(device, 30, values['device_type'] ?? '');
+    _text(device, 31, values['device_brand'] ?? '');
+    _text(device, 32, '!notset!');
+    _text(device, 33, '!notset!');
+    _text(device, 34, '!notset!');
+    _text(device, 35, values['device_brand'] ?? '');
+    _text(device, 36, '!notset!');
+    _sint(device, 38, 3);
+    _sint(device, 40, process.started);
+    return Uint8List.fromList(device);
+  }
+
+  Uint8List _myDouyinProto(
+    Map<String, String> values,
+    int ts,
+    int nonceWord,
+    Uint8List q,
+    Uint8List hash,
+    _Process process,
+  ) {
+    final device = _myDouyinDevice(
+      values,
+      process,
+      ts * 1000 + (nonceWord % 1000),
+    );
+    final env = <int>[];
+    var uptime = ts - (process.started ~/ 1000);
+    if (uptime < 1) uptime = 1;
+    process.counter += 1;
+    final counters = <int>[];
+    final p = <int>[];
+    _sint(env, 1, uptime);
+    _text(env, 6, 'v04.10.03.04-bugfix');
+    _sint(env, 7, process.pid);
+    _text(env, 8, values['channel'] ?? '');
+    _blob(env, 12, device);
+    _empty(env, 13);
+    _text(env, 14, values['version_name'] ?? '');
+    _sint(env, 15, process.ppid);
+    _sint(env, 18, ts + 766353820);
+    _sint(env, 19, ts + 16);
+    _sint(env, 20, ts - 1072050540);
+    _sint(counters, 1, process.counter);
+    _sint(counters, 2, 5);
+    _sint(counters, 3, 694367);
+    _sint(counters, 5, 694367);
+    _blob(p, 1, constants.magic);
+    _sint(p, 2, 5);
+    _sint(p, 3, nonceWord & 0x7fffffff);
+    _text(p, 4, '8662');
+    _text(p, 5, values['device_id'] ?? '');
+    _text(p, 6, '646637794');
+    _text(p, 7, values['version_name'] ?? '');
+    _text(p, 8, 'v04.10.03-ml-android');
+    _sint(p, 9, 0x040a0300);
+    _blob(p, 10, Uint8List(8));
+    _sint(p, 12, ts);
+    _blob(p, 13, hash);
+    _blob(p, 14, q.sublist(0, 6));
+    _blob(p, 15, counters);
+    _sint(p, 17, ts);
+    _text(p, 20, 'none');
+    _sint(p, 21, 369);
+    _blob(p, 23, env);
+    _text(
+      p,
+      24,
+      '{"cmr":16777216,"cmr2":16777216,"un_h":2398682137,"vpn":0,"sts":27,"kd":0,"fkd":1963693275,"pd":1442983616,"lp":"2|520830913092|521433182354|2078052786776|1081701896","fl":"0|0|2523408538|2586339478|997724116|0|0|0|0|606600138","dyn":"","do":0,"tk":true}',
+    );
+    return Uint8List.fromList(p);
+  }
+
   _Branch _branch(String query, Uint8List body, int ts) {
     final q = _sm3(utf8.encode(query));
     final m = body.isEmpty
@@ -728,9 +903,18 @@ class V5Signed {
 }
 
 class _Process {
-  const _Process(this.nonce, this.started, this.now, this.launch, this.pid);
+  _Process(
+    this.nonce,
+    this.started,
+    this.now,
+    this.launch,
+    this.pid,
+    this.ppid,
+    this.counter,
+  );
   final String nonce;
-  final int started, now, launch, pid;
+  final int started, now, launch, pid, ppid;
+  int counter;
 }
 
 class _Tuned {
@@ -887,6 +1071,22 @@ void _blob(List<int> out, int tag, List<int> value) {
 
 void _text(List<int> out, int tag, String value) =>
     _blob(out, tag, utf8.encode(value));
+
+void _empty(List<int> out, int tag) {
+  _varint(out, tag * 8 + 2);
+  out.add(0);
+}
+
+double _f32(num value) {
+  final list = Float32List(1)..[0] = value.toDouble();
+  return list[0];
+}
+
+void _float32(List<int> out, int tag, double value) {
+  _varint(out, tag * 8 + 5);
+  final data = ByteData(4)..setFloat32(0, value, Endian.little);
+  out.addAll(data.buffer.asUint8List());
+}
 
 Uint8List _concat(List<List<int>> parts) {
   final length = parts.fold<int>(0, (sum, part) => sum + part.length);

@@ -60,7 +60,8 @@ if (input.mode === 'fixed') {
     'iid', 'cdid', 'device_id', '_rticket'
   ];
   const official = !!input.official;
-  const tuned = signer.tuneKeys(input.values, body, stamp, keys, official);
+  const mydouyin = !!input.mydouyin;
+  const tuned = signer.tuneKeys(input.values, body, stamp, keys, official, mydouyin);
   const ts = Math.floor(stamp / 1000) >>> 0;
   const words = input.words.map(function (n) { return n >>> 0; });
   const processState = {
@@ -68,16 +69,35 @@ if (input.mode === 'fixed') {
     started: input.started,
     now: input.now,
     launch: input.launch,
-    pid: input.pid
+    pid: input.pid,
+    ppid: input.ppid,
+    counter: input.counter
   };
-  const medusa = signer.medusa(input.values, ts, tuned.q, tuned.m, words, processState, official);
+  const constants = require('./playback-v5-constants.json');
+  const medusaWords = mydouyin
+    ? [words[0] & 0x7fffffff, words[1] & 0x7fffffff, words[2] & 0x7fffffff, words[3]]
+    : words;
+  const medusa = mydouyin
+    ? signer.medusa(input.values, ts, tuned.q, tuned.m, medusaWords, processState, false, {
+        key: Buffer.from(constants.key, 'hex'),
+        magic: Buffer.from(constants.magic, 'hex'),
+        flags: Buffer.alloc(8),
+        message: signer.myDouyinProto
+      })
+    : signer.medusa(input.values, ts, tuned.q, tuned.m, words, processState, official);
   const helios = signer.helios(ts, words[3]);
   const signedHeaders = {
     'X-Khronos': String(ts),
     'X-Helios': helios,
     'X-Medusa': medusa
   };
-  if (!official || body.length) signedHeaders['X-SS-STUB'] = tuned.m.toString('hex').toUpperCase();
+  if (mydouyin) {
+    signedHeaders['X-SS-STUB'] = (body.length ? require('crypto').createHash('md5').update(body).digest() : tuned.m)
+      .toString('hex')
+      .toUpperCase();
+  } else if (!official || body.length) {
+    signedHeaders['X-SS-STUB'] = tuned.m.toString('hex').toUpperCase();
+  }
   process.stdout.write(JSON.stringify({ query: tuned.query, headers: headers(signedHeaders) }));
   process.exit(0);
 }
